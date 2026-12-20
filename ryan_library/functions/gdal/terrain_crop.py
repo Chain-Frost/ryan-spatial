@@ -1,49 +1,21 @@
-r"""Crop a scenario's ordered TUFLOW terrain stack while retaining buffered seams.
+"""Native-grid terrain cropping and conservative overlap allocation.
 
-PyTUFLOW evaluates ``If Scenario`` scopes for every ``Read Grid Zpts`` command.
-The selected rasters are clipped to one analysis box and lower-priority data is
-removed where later terrain provides coverage.  Each layer retains a configurable
-buffer around its uniquely required area so adjacent rasters still overlap.
-
-The shipped settings are plan-only.  ``--write`` creates new rasters, a new TGC
-beside the source TGC, and a JSON manifest.  It never edits or overwrites inputs.
-
-Example::
-
-    python crop_tgc_terrains.py --tgc model\GEOM_01.tgc --scenario EXG \
-        --bounds 700000 7400000 750000 7450000 --crs EPSG:28350 \
-        --buffer 50 --output-dir terrain\cropped_EXG --write --no-pause
+The planning grid is used for coverage decisions only. Source values and grids
+are retained in the prepared rasters; no elevation reprojection is performed.
 """
 
 from __future__ import annotations
 
-# Rasterio, GeoPandas and PyTUFLOW do not currently expose complete type information.
+# Rasterio and GeoPandas do not currently expose complete type information.
 # pyright: reportMissingTypeStubs=false, reportUnknownArgumentType=false, reportUnknownMemberType=false
 # pyright: reportUnknownVariableType=false, reportUnknownParameterType=false, reportAttributeAccessIssue=false
 # pyright: reportCallIssue=false, reportGeneralTypeIssues=false
-from pathlib import Path
-
-WRAPPER_VERSION = "2026-11-08.2"
-
-TGC = Path("model/GEOM_01.tgc")
-SCENARIO = "EXG"
-BOUNDS: tuple[float, float, float, float] | None = None
-CRS = "EPSG:28350"
-SEAM_BUFFER_METRES = 50.0
-PLANNING_RESOLUTION_METRES = 10.0
-OUTPUT_DIRECTORY = Path("terrain/cropped_EXG")
-OUTPUT_PROFILE = "tuflow"
-WRITE = False
-PAUSE_ON_FINISH = True
-
-import argparse
-import json
 import math
 import os
 import re
-import sys
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any, cast
 
 import fiona
@@ -53,8 +25,8 @@ import rasterio
 import rasterio.crs
 import rasterio.warp
 import rasterio.windows
-from pytuflow import TGC as PyTuflowTGC
-from pytuflow import Context
+from affine import Affine
+from loguru import logger
 from rasterio.enums import Resampling
 from rasterio.features import geometry_mask, shapes
 from rasterio.transform import array_bounds, from_origin
@@ -65,7 +37,7 @@ from shapely import covers as covers_geometry
 from shapely import union_all
 from shapely.geometry import box, mapping, shape
 
-from ryan_library.functions.gdal.raster_processing import geotiff_creation_options
+from .raster_processing import RasterProfile, geotiff_creation_options
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,19 +99,6 @@ class PlanningGrid:
         return self.height, self.width
 
 
-def _absolute(path: Path, base: Path | None = None) -> Path:
-    candidate = path if path.is_absolute() else (base or Path.cwd()) / path
-    return candidate.absolute()
-
-
-def _normalise_scenario(value: str) -> str:
-    scenario = value.strip()
-    if not scenario or re.search(r"\s", scenario):
-        message = f"SCENARIO must be one non-blank TUFLOW scenario value, received {value!r}"
-        raise ValueError(message)
-    return scenario
-
-
 def _planning_grid(bounds: AnalysisBounds, resolution: float, crs: str) -> PlanningGrid:
     if not math.isfinite(resolution) or resolution <= 0:
         message = f"PLANNING_RESOLUTION_METRES must be positive, received {resolution!r}"
@@ -153,69 +112,6 @@ def _planning_grid(bounds: AnalysisBounds, resolution: float, crs: str) -> Plann
         resolution,
         crs,
     )
-
-
-def _load_active_variables(model: Any, context: Any) -> None:
-    variables: dict[str, str] = {}
-    for variable_input in model.find_input(lhs="set variable", recursive=True):
-        if context.in_context_by_scope(variable_input.scope):
-            name, value = variable_input.command().parse_variable()
-            variables[str(name)] = str(value)
-    context.load_variables(variables)
-
-
-def resolve_terrain_layers(tgc_path: Path, scenario: str) -> list[TerrainLayer]:
-    """Use PyTUFLOW to select ordered terrain reads for one scenario value."""
-    absolute_tgc = _absolute(tgc_path)
-    if not absolute_tgc.is_file():
-        message = f"TGC does not exist: {absolute_tgc}"
-        raise FileNotFoundError(message)
-
-    model = PyTuflowTGC(absolute_tgc)
-    if not model.loaded:
-        message = f"PyTUFLOW could not load TGC: {absolute_tgc}"
-        raise ValueError(message)
-    context = Context(f"-s1 {_normalise_scenario(scenario)}", config=model.config)
-    context.file_resolution = "deferred"
-    _load_active_variables(model, context)
-
-    selected: list[TerrainLayer] = []
-    for build_input in model.find_input(lhs="Read Grid Zpts", recursive=True):  # pyright: ignore[reportArgumentType]
-        if not context.in_context_by_scope(build_input.scope):
-            continue
-        if build_input.trd is not None:
-            message = (
-                f"Terrain commands in Read File includes are not supported: {build_input.trd}. "
-                "Move active Read Grid Zpts commands into the root TGC before cropping."
-            )
-            raise ValueError(message)
-        run_input = build_input.context(context=context)
-        references = cast(tuple[Any, ...], tuple(run_input.file_references))
-        if not references:
-            message = f"Line {run_input.line_number} has no resolved raster reference: {run_input.rhs}"
-            raise ValueError(message)
-        if len(references) > 2:
-            message = f"Line {run_input.line_number} has unsupported extra references: {run_input.rhs}"
-            raise ValueError(message)
-
-        source = _absolute(Path(str(references[0].path_pattern)))
-        mask_path = _absolute(Path(str(references[1].path_pattern))) if len(references) == 2 else None
-        source_expression = str(run_input.rhs).split("|", maxsplit=1)[0].strip()
-        selected.append(
-            TerrainLayer(
-                order=len(selected) + 1,
-                line_number=int(run_input.line_number),
-                source=source,
-                mask=mask_path,
-                source_expression=source_expression,
-                command_text=str(run_input.command()).strip(),
-            )
-        )
-
-    if not selected:
-        message = f"No active Read Grid Zpts commands found for scenario {scenario!r}"
-        raise ValueError(message)
-    return selected
 
 
 def _read_mask_geometries(mask_path: Path, destination_crs: str) -> list[dict[str, Any]]:
@@ -232,6 +128,46 @@ def _read_mask_geometries(mask_path: Path, destination_crs: str) -> list[dict[st
         message = f"Terrain clip mask contains no usable geometry: {mask_path}"
         raise ValueError(message)
     return geometries
+
+
+def _overlap_validity(
+    mask: np.ndarray[Any, Any],
+    source_transform: Affine,
+    destination_transform: Affine,
+    destination_shape: tuple[int, int],
+    *,
+    require_full: bool,
+) -> np.ndarray[Any, np.dtype[np.bool_]]:
+    """Aggregate all intersecting native pixels on same-CRS rectilinear grids.
+
+    The summed-area table is restricted to the caller's bounded source window.
+    Unlike a sampled warp, this includes partial edge overlaps.
+    """
+    height, width = destination_shape
+    x = (
+        destination_transform.c - source_transform.c + np.arange(width + 1) * destination_transform.a
+    ) / source_transform.a
+    y = (
+        source_transform.f - destination_transform.f - np.arange(height + 1) * destination_transform.e
+    ) / -source_transform.e
+    c0 = np.floor(x[:-1]).astype(np.int64)
+    c1 = np.ceil(x[1:]).astype(np.int64)
+    r0 = np.floor(y[:-1]).astype(np.int64)
+    r1 = np.ceil(y[1:]).astype(np.int64)
+    full = ((r0 >= 0) & (r1 <= mask.shape[0]))[:, None] & ((c0 >= 0) & (c1 <= mask.shape[1]))[None, :]
+    c0 = np.clip(c0, 0, mask.shape[1])
+    c1 = np.clip(c1, 0, mask.shape[1])
+    r0 = np.clip(r0, 0, mask.shape[0])
+    r1 = np.clip(r1, 0, mask.shape[0])
+    integral = np.zeros((mask.shape[0] + 1, mask.shape[1] + 1), dtype=np.int64)
+    integral[1:, 1:] = mask > 0
+    np.cumsum(integral, axis=0, out=integral)
+    np.cumsum(integral, axis=1, out=integral)
+    count = integral[np.ix_(r1, c1)] - integral[np.ix_(r0, c1)] - integral[np.ix_(r1, c0)] + integral[np.ix_(r0, c0)]
+    if not require_full:
+        return count > 0
+    size = (r1 - r0)[:, None] * (c1 - c0)[None, :]
+    return full & (size > 0) & (count == size)
 
 
 def _native_mask_on_grid(
@@ -274,26 +210,14 @@ def _native_mask_on_grid(
                     raise ValueError(message)
                 source_window = Window(c0, r0, c1 - c0, r1 - r0)
                 source_mask = source.read_masks(1, window=source_window)
-                sampled = np.zeros((int(destination.height), int(destination.width)), dtype=np.uint8)
-                rasterio.warp.reproject(
-                    source=source_mask,
-                    destination=sampled,
-                    src_transform=rasterio.windows.transform(source_window, source.transform),
-                    src_crs=source.crs,
-                    dst_transform=tile_transform,
-                    dst_crs=grid.crs,
-                    resampling=resampling,
+                source_mask[~np.isfinite(source.read(1, window=source_window))] = 0
+                valid = _overlap_validity(
+                    source_mask,
+                    rasterio.windows.transform(source_window, source.transform),
+                    tile_transform,
+                    (int(destination.height), int(destination.width)),
+                    require_full=resampling == Resampling.min,
                 )
-                valid = sampled > 0 if resampling == Resampling.max else sampled == 255
-                if resampling == Resampling.min:
-                    xs = west + np.arange(int(destination.width)) * grid.resolution
-                    ys = north - np.arange(int(destination.height)) * grid.resolution
-                    valid &= (
-                        (xs[None, :] >= source.bounds.left)
-                        & (xs[None, :] + grid.resolution <= source.bounds.right)
-                        & (ys[:, None] <= source.bounds.top)
-                        & (ys[:, None] - grid.resolution >= source.bounds.bottom)
-                    )
                 output[row : row + int(destination.height), col : col + int(destination.width)] = valid
     return output
 
@@ -428,21 +352,34 @@ def build_plan(
     crs: str,
     planning_resolution: float,
     seam_buffer: float,
+    *,
+    max_cells: int | None = None,
 ) -> tuple[PlanningGrid, list[PlannedLayer]]:
     """Inspect source coverage and calculate buffered retained areas."""
     if not math.isfinite(seam_buffer) or seam_buffer < 0:
         message = f"SEAM_BUFFER_METRES must be non-negative, received {seam_buffer!r}"
         raise ValueError(message)
+    bounds.validate()
+    projected = rasterio.crs.CRS.from_string(crs)
+    if not projected.is_projected or not math.isclose(projected.linear_units_factor[1], 1.0):
+        msg = "Terrain crop CRS must be projected in metres"
+        raise ValueError(msg)
+    if not layers:
+        msg = "At least one terrain layer is required"
+        raise ValueError(msg)
     grid = _planning_grid(bounds, planning_resolution, crs)
+    if max_cells is not None and (max_cells <= 0 or grid.width * grid.height > max_cells):
+        msg = f"Unsafe terrain planning grid size {grid.width}x{grid.height}; change planning resolution"
+        raise ValueError(msg)
     coverages: list[np.ndarray[Any, np.dtype[np.bool_]]] = []
     replacements: list[np.ndarray[Any, np.dtype[np.bool_]]] = []
     for index, layer in enumerate(layers, start=1):
-        print(f"Inspecting terrain coverage {index}/{len(layers)}: {layer.source}")
+        logger.info("Inspecting terrain coverage {}/{}: {}", index, len(layers), layer.source)
         coverages.append(_coverage_mask(layer, grid, bounds))
         replacements.append(_confirmed_replacement(layer, grid, bounds))
     buffer_cells = math.ceil(seam_buffer / planning_resolution)
     allocations = allocate_retained_coverage(coverages, buffer_cells, replacements)
-    destination = _absolute(output_directory)
+    destination = output_directory.absolute()
     plan = [
         PlannedLayer(
             layer=layer,
@@ -492,10 +429,10 @@ def _retained_bounds(
     return west, south, east, north
 
 
-def _output_profile(source: Any, window: Window) -> dict[str, Any]:
+def _output_profile(source: Any, window: Window, output_profile: RasterProfile) -> dict[str, Any]:
     profile = dict(source.profile)
     width, height = int(window.width), int(window.height)
-    options = dict(option.split("=", maxsplit=1) for option in geotiff_creation_options(OUTPUT_PROFILE, "ALL_CPUS"))
+    options = dict(option.split("=", maxsplit=1) for option in geotiff_creation_options(output_profile, "ALL_CPUS"))
     profile.update(
         driver="GTiff",
         width=width,
@@ -512,7 +449,85 @@ def _output_profile(source: Any, window: Window) -> dict[str, Any]:
     return profile
 
 
-def _write_layer(planned: PlannedLayer, grid: PlanningGrid, bounds: AnalysisBounds) -> None:
+def _native_retention(
+    planned: PlannedLayer,
+    grid: PlanningGrid,
+    transform: Affine,
+    shape: tuple[int, int],
+) -> np.ndarray[Any, np.dtype[np.bool_]]:
+    """Retain any native cell intersecting the allocated planning coverage."""
+    requested = from_bounds(*array_bounds(*shape, transform), grid.transform)
+    c0 = max(0, math.floor(requested.col_off) - 1)
+    c1 = min(grid.width, math.ceil(requested.col_off + requested.width) + 1)
+    r0 = max(0, math.floor(requested.row_off) - 1)
+    r1 = min(grid.height, math.ceil(requested.row_off + requested.height) + 1)
+    if c0 >= c1 or r0 >= r1:
+        return np.zeros(shape, dtype=bool)
+    if (c1 - c0) * (r1 - r0) > 16_000_000:
+        msg = "Native retention window too large; refine terrain crop bounds or planning grid"
+        raise ValueError(msg)
+    return _overlap_validity(
+        planned.retained_mask[r0:r1, c0:c1],
+        rasterio.windows.transform(Window(c0, r0, c1 - c0, r1 - r0), grid.transform),
+        transform,
+        shape,
+        require_full=False,
+    )
+
+
+def _verify_native_crop(
+    source: Any, source_window: Window, planned: PlannedLayer, grid: PlanningGrid, bounds: AnalysisBounds
+) -> None:
+    """Read back the retained native grid; refuse changed masks or elevations."""
+    with rasterio.open(planned.output) as output:
+        if (
+            output.crs != source.crs
+            or output.dtypes != source.dtypes
+            or output.width != source_window.width
+            or output.height != source_window.height
+            or output.transform != rasterio.windows.transform(source_window, source.transform)
+        ):
+            msg = f"Prepared native grid metadata changed: {planned.output}"
+            raise ValueError(msg)
+        for _, window in output.block_windows(1):
+            native = Window(
+                source_window.col_off + window.col_off,
+                source_window.row_off + window.row_off,
+                window.width,
+                window.height,
+            )
+            raw = source.read(1, window=native)
+            transform = rasterio.windows.transform(native, source.transform)
+            expected = (source.read_masks(1, window=native) > 0) & np.isfinite(raw)
+            expected &= _native_retention(planned, grid, transform, raw.shape)
+            expected &= geometry_mask(
+                [mapping(box(bounds.xmin, bounds.ymin, bounds.xmax, bounds.ymax))],
+                out_shape=raw.shape,
+                transform=transform,
+                invert=True,
+                all_touched=True,
+            )
+            actual = output.read_masks(1, window=window) > 0
+            if not np.array_equal(actual, expected) or not np.array_equal(
+                output.read(1, window=window)[actual], raw[expected]
+            ):
+                msg = f"Prepared terrain lost native priority coverage or values: {planned.output}"
+                raise ValueError(msg)
+
+
+def write_layer(
+    planned: PlannedLayer,
+    grid: PlanningGrid,
+    bounds: AnalysisBounds,
+    *,
+    output_profile: RasterProfile = "tuflow",
+    conservative_native: bool = False,
+) -> None:
+    """Write a non-overwriting native-grid copy of the retained terrain.
+
+    The initialiser opts into overlap-based retention at native pixel edges.
+    The standalone bounds-based crop retains its existing centre-based policy.
+    """
     retained_bounds = _retained_bounds(planned.retained_mask, grid)
     requested = (bounds.xmin, bounds.ymin, bounds.xmax, bounds.ymax)
     intersected = (
@@ -535,7 +550,7 @@ def _write_layer(planned: PlannedLayer, grid: PlanningGrid, bounds: AnalysisBoun
             min(intersected[3], source_bounds[3]),
         )
         source_window = _source_window(source, clipped)
-        profile = _output_profile(source, source_window)
+        profile = _output_profile(source, source_window, output_profile)
         planned.output.parent.mkdir(parents=True, exist_ok=True)
         retained_source = planned.retained_mask.view(np.uint8)
         descriptor = os.open(planned.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
@@ -553,104 +568,38 @@ def _write_layer(planned: PlannedLayer, grid: PlanningGrid, bounds: AnalysisBoun
                         destination_window.height,
                     )
                     data = source.read(1, window=read_window)
-                    source_valid = source.read_masks(1, window=read_window) > 0
+                    source_valid = (source.read_masks(1, window=read_window) > 0) & np.isfinite(data)
                     destination_transform = rasterio.windows.transform(read_window, source.transform)
-                    retained = np.zeros(data.shape, dtype=np.uint8)
-                    rasterio.warp.reproject(
-                        source=retained_source,
-                        destination=retained,
-                        src_transform=grid.transform,
-                        src_crs=grid.crs,
-                        dst_transform=destination_transform,
-                        dst_crs=source.crs,
-                        resampling=Resampling.nearest,
-                    )
+                    if conservative_native:
+                        retained = _native_retention(planned, grid, destination_transform, data.shape)
+                    else:
+                        retained = np.zeros(data.shape, dtype=np.uint8)
+                        rasterio.warp.reproject(
+                            source=retained_source,
+                            destination=retained,
+                            src_transform=grid.transform,
+                            src_crs=grid.crs,
+                            dst_transform=destination_transform,
+                            dst_crs=source.crs,
+                            resampling=Resampling.nearest,
+                        )
                     inside = geometry_mask(
                         [mapping(box(bounds.xmin, bounds.ymin, bounds.xmax, bounds.ymax))],
                         out_shape=data.shape,
                         transform=destination_transform,
                         invert=True,
-                        all_touched=False,
+                        all_touched=conservative_native,
                     )
                     valid = source_valid & (retained > 0) & inside
                     # Discovery rejects sources without a nodata value.
                     data[~valid] = cast("float", source.nodata)
                     destination.write(data, 1, window=destination_window)
+            if conservative_native:
+                _verify_native_crop(source, source_window, planned, grid, bounds)
             complete = True
         finally:
             if not complete:
                 planned.output.unlink(missing_ok=True)
-
-
-def _patched_tgc_path(tgc_path: Path, scenario: str) -> Path:
-    return tgc_path.with_name(f"{tgc_path.stem}_{scenario}_cropped{tgc_path.suffix}")
-
-
-def _write_patched_tgc(tgc_path: Path, scenario: str, plan: Sequence[PlannedLayer]) -> Path:
-    destination = _patched_tgc_path(tgc_path, scenario)
-    if destination.exists():
-        message = f"Patched TGC already exists: {destination}"
-        raise FileExistsError(message)
-    lines = tgc_path.read_text(encoding="utf-8-sig").splitlines(keepends=True)
-    for planned in plan:
-        index = planned.layer.line_number - 1
-        if index < 0 or index >= len(lines):
-            message = f"PyTUFLOW line number is outside the TGC: {planned.layer.line_number}"
-            raise ValueError(message)
-        if planned.omitted:
-            lines[index] = f"! Omitted by terrain crop: {lines[index].lstrip()}"
-            continue
-        relative = os.path.relpath(planned.output, start=tgc_path.parent).replace("/", "\\")
-        if planned.layer.source_expression not in lines[index]:
-            message = (
-                f"Could not safely replace terrain path on TGC line {planned.layer.line_number}: "
-                f"{planned.layer.source_expression!r}"
-            )
-            raise ValueError(message)
-        lines[index] = lines[index].replace(planned.layer.source_expression, relative, 1)
-    with destination.open("x", encoding="utf-8", newline="") as output:
-        output.write("".join(lines))
-    return destination
-
-
-def _manifest_payload(
-    tgc_path: Path,
-    patched_tgc: Path | None,
-    scenario: str,
-    bounds: AnalysisBounds,
-    grid: PlanningGrid,
-    seam_buffer: float,
-    plan: Sequence[PlannedLayer],
-) -> dict[str, Any]:
-    return {
-        "tool": "crop_tgc_terrains.py",
-        "wrapper_version": WRAPPER_VERSION,
-        "source_tgc": str(tgc_path),
-        "patched_tgc": str(patched_tgc) if patched_tgc else None,
-        "scenario_flag": f"-s1 {scenario}",
-        "bounds": asdict(bounds),
-        "crs": grid.crs,
-        "planning_resolution_metres": grid.resolution,
-        "seam_buffer_metres": seam_buffer,
-        "output_raster_profile": {
-            "name": OUTPUT_PROFILE,
-            "creation_options": geotiff_creation_options(OUTPUT_PROFILE, "ALL_CPUS"),
-        },
-        "layers": [
-            {
-                "order": item.layer.order,
-                "line_number": item.layer.line_number,
-                "source": str(item.layer.source),
-                "mask": str(item.layer.mask) if item.layer.mask else None,
-                "output": None if item.omitted else str(item.output),
-                "active_planning_cells": item.active_cells,
-                "unique_responsibility_cells": item.responsibility_cells,
-                "retained_planning_cells": item.retained_cells,
-                "omitted": item.omitted,
-            }
-            for item in plan
-        ],
-    }
 
 
 def _qa_properties(planned: PlannedLayer | None, area_m2: float, method: str) -> dict[str, Any]:
@@ -703,11 +652,14 @@ def _qa_add_mask(
                 )
 
 
-def _write_coverage_qa(
+def write_coverage_qa(
     output_directory: Path,
     grid: PlanningGrid,
     bounds: AnalysisBounds,
     plan: Sequence[PlannedLayer],
+    *,
+    certify_native: bool = False,
+    relative_to: Path | None = None,
 ) -> dict[str, Any]:
     """Publish an auditable QGIS GPKG of source and final coverage at planning resolution.
 
@@ -715,6 +667,8 @@ def _write_coverage_qa(
     polygonised coverage uses valid-data masks after any supplied TGC polygon
     clip, restricted to the requested bounding box. This is not native-cell
     coverage verification and must not replace TUFLOW equivalence testing.
+    Optional native certification separately requires full source-pixel coverage
+    of each planning cell by at least one final source, not just any valid pixel.
     """
     path = output_directory / "terrain_coverage_qa.gpkg"
     if path.exists():
@@ -749,13 +703,16 @@ def _write_coverage_qa(
     _qa_add_geometry(path, "minimum_coverage_extent", requested_geometry, None, "requested_exact_bounds")
     original_union = np.zeros(grid.shape, dtype=bool)
     final_union = np.zeros(grid.shape, dtype=bool)
-    for planned in plan:
+    certified_union = np.zeros(grid.shape, dtype=bool) if certify_native else None
+    priority_loss = 0
+    for planned in reversed(plan) if certify_native else plan:
+        reported = replace(planned, output=planned.output.relative_to(relative_to)) if relative_to else planned
         with rasterio.open(planned.layer.source) as source:
             _qa_add_geometry(
                 path,
                 "original_raster_footprints",
                 mapping(box(*source.bounds)),
-                planned,
+                reported,
                 "full_raster_bounds_including_nodata",
             )
         original = _coverage_mask(planned.layer, grid, bounds)
@@ -764,11 +721,15 @@ def _write_coverage_qa(
             if not planned.omitted
             else np.zeros(grid.shape, dtype=bool)
         )
-        _qa_add_mask(path, "original_valid_coverage", original, grid, planned, "original_planning_valid")
-        _qa_add_mask(path, "clipped_out", original & ~final, grid, planned, "removed_planning_valid")
-        _qa_add_mask(path, "final_clipped_extent", final, grid, planned, "written_raster_planning_valid")
+        _qa_add_mask(path, "original_valid_coverage", original, grid, reported, "original_planning_valid")
+        _qa_add_mask(path, "clipped_out", original & ~final, grid, reported, "removed_planning_valid")
+        _qa_add_mask(path, "final_clipped_extent", final, grid, reported, "written_raster_planning_valid")
         original_union |= original
         final_union |= final
+        if certified_union is not None:
+            priority_loss += int(np.count_nonzero(original & ~final & ~certified_union))
+            if not planned.omitted:
+                certified_union |= _confirmed_replacement(replace(planned.layer, source=planned.output), grid, bounds)
 
     required = geometry_mask(
         [requested_geometry],
@@ -781,161 +742,15 @@ def _write_coverage_qa(
     lost = original_union & ~final_union
     _qa_add_mask(path, "coverage_gaps", gap, grid, None, "uncovered_required_planning_cells")
     _qa_add_mask(path, "lost_valid_coverage", lost, grid, None, "valid_original_missing_after_crop")
-    return {
-        "gpkg": str(path),
+    result: dict[str, Any] = {
+        "gpkg": str(path.relative_to(relative_to) if relative_to else path),
         "planning_resolution_m": grid.resolution,
         "original_uncovered_planning_cells": int(np.count_nonzero(required & ~original_union)),
         "final_uncovered_planning_cells": int(np.count_nonzero(gap)),
         "lost_original_planning_cells": int(np.count_nonzero(lost)),
         "method": "overview_aware_planning_masks_not_native_resolution_verification",
     }
-
-
-def _check_write_targets(tgc_path: Path, scenario: str, output_directory: Path, plan: Sequence[PlannedLayer]) -> None:
-    targets = [item.output for item in plan if not item.omitted]
-    targets.extend(
-        (
-            _patched_tgc_path(tgc_path, scenario),
-            output_directory / "terrain_crop_manifest.json",
-            output_directory / "terrain_coverage_qa.gpkg",
-        )
-    )
-    existing = [path for path in targets if path.exists()]
-    if existing:
-        listing = "\n".join(f"  {path}" for path in existing)
-        message = f"Refusing to overwrite existing outputs:\n{listing}"
-        raise FileExistsError(message)
-
-
-def run(
-    *,
-    tgc_path: Path,
-    scenario: str,
-    bounds: AnalysisBounds,
-    crs: str,
-    seam_buffer: float,
-    planning_resolution: float,
-    output_directory: Path,
-    write: bool,
-) -> dict[str, Any]:
-    """Plan or write a single-scenario terrain crop workflow."""
-    bounds.validate()
-    absolute_tgc = _absolute(tgc_path)
-    absolute_output = _absolute(output_directory)
-    layers = resolve_terrain_layers(absolute_tgc, scenario)
-    grid, plan = build_plan(layers, absolute_output, bounds, crs, planning_resolution, seam_buffer)
-
-    patched_tgc: Path | None = None
-    if write:
-        _check_write_targets(absolute_tgc, scenario, absolute_output, plan)
-        absolute_output.mkdir(parents=True, exist_ok=True)
-        for item in plan:
-            if not item.omitted:
-                _write_layer(item, grid, bounds)
-        qa = _write_coverage_qa(absolute_output, grid, bounds, plan)
-        if qa["lost_original_planning_cells"] or qa["final_uncovered_planning_cells"]:
-            message = (
-                "Unsafe terrain crop: valid original coverage was lost or required coverage is missing "
-                f"(lost={qa['lost_original_planning_cells']}, "
-                f"uncovered={qa['final_uncovered_planning_cells']}). "
-                f"QA preserved at {qa['gpkg']}; patched TGC was not published."
-            )
-            raise ValueError(message)
-        patched_tgc = _write_patched_tgc(absolute_tgc, scenario, plan)
-        payload = _manifest_payload(absolute_tgc, patched_tgc, scenario, bounds, grid, seam_buffer, plan)
-        payload["coverage_qa"] = qa
-        manifest = absolute_output / "terrain_crop_manifest.json"
-        with manifest.open("x", encoding="utf-8") as output:
-            output.write(json.dumps(payload, indent=2))
-        return payload
-    payload = _manifest_payload(absolute_tgc, None, scenario, bounds, grid, seam_buffer, plan)
-    payload["coverage_qa"] = None
-    return payload
-
-
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Crop a PyTUFLOW-selected terrain stack with buffered overlap. Defaults to plan-only."
-    )
-    parser.add_argument("--tgc", type=Path, help=f"Geometry control file (default: {TGC})")
-    parser.add_argument("--scenario", help=f"Single s1 scenario value (default: {SCENARIO})")
-    parser.add_argument("--bounds", nargs=4, type=float, metavar=("XMIN", "YMIN", "XMAX", "YMAX"))
-    parser.add_argument("--crs", help=f"Projected CRS for bounds and outputs (default: {CRS})")
-    parser.add_argument(
-        "--buffer",
-        type=float,
-        help=f"Seam allowance in metres (default: {SEAM_BUFFER_METRES})",
-    )
-    parser.add_argument(
-        "--planning-resolution",
-        type=float,
-        help=f"Coverage-allocation grid size in metres (default: {PLANNING_RESOLUTION_METRES})",
-    )
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        help=f"New raster directory (default: {OUTPUT_DIRECTORY})",
-    )
-    parser.add_argument("--write", action=argparse.BooleanOptionalAction, default=None)
-    parser.add_argument("--pause", action=argparse.BooleanOptionalAction, default=None)
-    return parser
-
-
-def _pause(enabled: bool) -> None:
-    if enabled and sys.stdin.isatty():
-        input("Press Enter to close...")
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
-    tgc_path = args.tgc if args.tgc is not None else TGC
-    scenario = args.scenario if args.scenario is not None else SCENARIO
-    raw_bounds = tuple(args.bounds) if args.bounds is not None else BOUNDS
-    crs = args.crs if args.crs is not None else CRS
-    seam_buffer = args.buffer if args.buffer is not None else SEAM_BUFFER_METRES
-    planning_resolution = (
-        args.planning_resolution if args.planning_resolution is not None else PLANNING_RESOLUTION_METRES
-    )
-    output_directory = args.output_dir if args.output_dir is not None else OUTPUT_DIRECTORY
-    write = args.write if args.write is not None else WRITE
-    pause = args.pause if args.pause is not None else PAUSE_ON_FINISH
-
-    print(f"crop_tgc_terrains.py {WRAPPER_VERSION}")
-    try:
-        if raw_bounds is None:
-            message = "BOUNDS is required; set it near the top of the script or pass --bounds XMIN YMIN XMAX YMAX"
-            raise ValueError(message)
-        payload = run(
-            tgc_path=tgc_path,
-            scenario=scenario,
-            bounds=AnalysisBounds(*raw_bounds),
-            crs=crs,
-            seam_buffer=seam_buffer,
-            planning_resolution=planning_resolution,
-            output_directory=output_directory,
-            write=write,
-        )
-    # The CLI boundary reports failures from PyTUFLOW, GDAL, and file-system dependencies.
-    except Exception as error:  # noqa: BLE001
-        print(f"ERROR: {error}", file=sys.stderr)
-        _pause(pause)
-        return 1
-
-    mode = "WROTE" if write else "PLAN ONLY"
-    print(f"{mode}: {len(payload['layers'])} active terrain layer(s) for -s1 {scenario}")
-    for layer in payload["layers"]:
-        print(
-            f"  {layer['order']:03d} line {layer['line_number']}: retained "
-            f"{layer['retained_planning_cells']}/{layer['active_planning_cells']} planning cells -> "
-            f"{layer['output'] or 'omitted'}"
-        )
-    if payload["patched_tgc"]:
-        print(f"Patched TGC: {payload['patched_tgc']}")
-    if payload["coverage_qa"] is not None:
-        print(f"Terrain coverage QA: {payload['coverage_qa']['gpkg']}")
-    _pause(pause)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    if certified_union is not None:
+        result["uncertified_native_planning_cells"] = int(np.count_nonzero(required & ~certified_union))
+        result["unpreserved_priority_source_cells"] = priority_loss
+    return result
