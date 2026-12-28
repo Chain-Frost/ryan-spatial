@@ -7,7 +7,7 @@ Raster and vector processing, terrain, LiDAR and QGIS project inspection. This i
 With Python 3.11–3.15, place the five trial wheels and their third-party dependencies in a local wheelhouse. Select only the features you need. Ryan Tools selects all package-managed features.
 
 ```console
-python -m pip install --no-index --find-links ./wheelhouse "ryan-spatial==0.0.0.dev0"
+python -m pip install --no-index --find-links ./wheelhouse "ryan-spatial==26.12.28.1"
 ```
 
 ```python
@@ -15,7 +15,7 @@ from ryan_spatial.functions.qgis_project import find_qgis_projects
 assert callable(find_qgis_projects)
 ```
 
-The base dependencies are ryan-core==0.0.0.dev0, loguru, numpy. Install `ryan-spatial[full]` for all package-managed profiles.
+The base dependencies are ryan-core==26.12.28.1, loguru, numpy. Install `ryan-spatial[full]` for all package-managed profiles.
 
 | Profile | Requirements |
 |---|---|

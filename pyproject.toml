@@ -1,15 +1,16 @@
 [build-system]
-requires = ["setuptools>=69", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "ryan-spatial"
-version = "0.0.0.dev0"
+version = "26.12.28.1"
 description = "Raster and vector processing, terrain, LiDAR and QGIS project inspection"
 readme = "README.md"
 license = "SUL-1.0"
+license-files = ["LICENSE", "NOTICES.md"]
 requires-python = ">=3.11"
 dependencies = [
-  "ryan-core==0.0.0.dev0",
+  "ryan-core==26.12.28.1",
   "loguru",
   "numpy",
 ]
