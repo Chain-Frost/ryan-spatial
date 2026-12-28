@@ -1,27 +1,32 @@
 # ryan-spatial
 
-Raster and vector processing, terrain, LiDAR and QGIS project inspection. This is a local migration rehearsal derived from Chain-Frost/ryan-tools at 28ea377a. It has no supported public release.
+Raster and vector processing, terrain, LiDAR and QGIS project inspection. This is an isolated migration candidate for [Ryan Tools #449](https://github.com/Chain-Frost/ryan-tools/issues/449). It has no authorised public release.
 
-Import `ryan_spatial` from Python 3.11 or later. Install the local wheel with its declared dependencies in a clean environment. Run `python -m pytest --import-mode=importlib tests` against the installed package. GDAL features require the corresponding native runtime and Python bindings. Ryan Tools owns the end-user scripts, orchestration and complete installation.
+## Use the local wheel
 
-## Included modules
+With Python 3.11–3.15, place the five trial wheels and their third-party dependencies in a local wheelhouse. Select only the features you need. Ryan Tools selects all package-managed features.
 
-- `ryan_spatial.functions.gdal.physical_band`
-- `ryan_spatial.functions.gdal.profiling`
-- `ryan_spatial.functions.gdal.raster_grid`
-- `ryan_spatial.functions.gdal.raster_processing`
-- `ryan_spatial.functions.gdal.raster_recompression`
-- `ryan_spatial.functions.gdal.stage_storage`
-- `ryan_spatial.functions.gdal.terrain_crop`
-- `ryan_spatial.functions.gdal.terrain_mosaic`
-- `ryan_spatial.functions.gdal.vector_conversion`
-- `ryan_spatial.functions.geometry.raster_coordinates`
-- `ryan_spatial.functions.lidar_processing`
-- `ryan_spatial.functions.qgis_auxiliary`
-- `ryan_spatial.functions.qgis_project`
-- `ryan_spatial.functions.qgis_project_comparison`
-- `ryan_spatial.functions.terrain_processing`
+```console
+python -m pip install --no-index --find-links ./wheelhouse "ryan-spatial==0.0.0.dev0"
+```
 
-## Reproducing the trial
+```python
+from ryan_spatial.functions.qgis_project import find_qgis_projects
+assert callable(find_qgis_projects)
+```
 
-Use the accepted PyTUFLOW build from Ryan Tools at revision 14b4bc08fe016c1f5af28be49954008a56d23e64 for integration tests that exercise the batch validation API. Some tests require the shared Ryan Tools test data at commit b7fca6986abb870564452c6ed8f886461e2e8a10 under tests/test_data. Keep that data outside distributions. Native ASC_to_ASC and Windows-only checks remain separate.
+The base dependencies are ryan-core==0.0.0.dev0, loguru, numpy. Install `ryan-spatial[full]` for all package-managed profiles.
+
+| Profile | Requirements |
+|---|---|
+| `raster` | `affine`, `fiona`, `geopandas`, `pandas`, `pyproj`, `rasterio`, `scipy`, `shapely>=2`, `tqdm`, `typing_extensions>=4.12` |
+| `lidar` | `laspy>=2.7`, `lazrs>=0.9` |
+| `full` | `ryan-spatial[raster,lidar]` |
+
+Preserve CRS, affine transforms, NoData and cell orientation. GDAL code needs matching native bindings. Importing the QGIS inspection API must not initialise GDAL.
+
+## Validation and ownership
+
+Run `python -m pytest tests` with the full installed wheel and pytest. Use the shared test-data checkout at revision `b7fca6986abb870564452c6ed8f886461e2e8a10` under `tests/test_data` for file discovery tests. Core tests also need psutil. GIS tests may require external GDAL bindings. Native tools are qualified separately. The complete installer, copied wrappers, MCP, embedded initialiser and orchestration remain with Ryan Tools.
+
+See [LICENSE](LICENSE) and [NOTICES.md](NOTICES.md) before redistribution.

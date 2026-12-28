@@ -1,3 +1,10 @@
 # ryan-spatial development
 
-Maintain raster and vector processing, terrain, lidar and qgis project inspection. Keep ryan_spatial independently installable. Never import ryan_library. Preserve units, validation failures, provenance and data ordering. Use Python 3.11-compatible typing, Ruff formatting and focused tests. Check installed wheels on Windows 3.11 and 3.15 and run a Linux portability check. Keep wrapper and orchestration contracts with Ryan Tools. This trial has no authority to push, tag or publish.
+Preserve CRS, affine transforms, NoData and cell orientation. GDAL code needs matching native bindings. Importing the QGIS inspection API must not initialise GDAL.
+
+- Support Python 3.11 through 3.15 with Python 3.11-compatible syntax. Use built-in generics, explicit units and typed public functions.
+- Keep imports independent of ryan_library. Shared primitives belong to ryan_core. Check the legacy import map in Ryan Tools when changing public names.
+- Test the minimum installation and built wheel in a clean environment outside the checkout. Run the focused pytest suite and the relevant Ryan Tools compatibility checks.
+- Use the checked-in Ruff configuration and strict Pyright targeting Python 3.11. Test Windows 3.11 and 3.15 first, then Linux portability.
+- Keep diagnostics, numerical precision, invalid-input behaviour and source provenance. Document changes to output schemas or ordering.
+- Preserve the reviewed history. Use squash-only pull requests after the import. No pushes, releases or publication from this trial.

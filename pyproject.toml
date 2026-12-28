@@ -8,7 +8,32 @@ description = "Raster and vector processing, terrain, LiDAR and QGIS project ins
 readme = "README.md"
 license = "SUL-1.0"
 requires-python = ">=3.11"
-dependencies = ["ryan-engineering-core", "affine", "fiona", "geopandas", "laspy>=2.7", "lazrs>=0.9", "loguru", "numpy", "pandas", "pyproj", "rasterio", "scipy", "shapely", "tqdm", "typing_extensions"]
+dependencies = [
+  "ryan-core==0.0.0.dev0",
+  "loguru",
+  "numpy",
+]
+
+[project.optional-dependencies]
+raster = [
+  "affine",
+  "fiona",
+  "geopandas",
+  "pandas",
+  "pyproj",
+  "rasterio",
+  "scipy",
+  "shapely>=2",
+  "tqdm",
+  "typing_extensions>=4.12",
+]
+lidar = [
+  "laspy>=2.7",
+  "lazrs>=0.9",
+]
+# Workflows using osgeo require the native GDAL runtime.
+full = ["ryan-spatial[raster,lidar]"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 [tool.setuptools.package-data]
