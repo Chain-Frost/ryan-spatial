@@ -20,7 +20,7 @@ import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from loguru import logger
@@ -386,7 +386,7 @@ def build_vrt(
     logger.debug("Building VRT {} from {} inputs", output_text, len(input_files))
     # Older GDAL bindings reject pixelFunction even when its value is None.
     # The version-dependent SWIG keyword is intentionally dynamic.
-    pixel_options: dict[str, str] = {"pixelFunction": pixel_function} if pixel_function is not None else {}
+    pixel_options: dict[str, Any] = {"pixelFunction": pixel_function} if pixel_function is not None else {}
     options = gdal.BuildVRTOptions(
         outputBounds=output_bounds,
         outputSRS=output_srs,
