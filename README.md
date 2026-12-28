@@ -10,7 +10,7 @@ Use Python 3.11 or later. The CI runtime matrix covers Python 3.11, 3.13 and 3.1
 python -m pip install ryan-spatial
 ```
 
-See [release 26.12.28.1 on PyPI](https://pypi.org/project/ryan-spatial/26.12.28.1/) for release files and metadata.
+See [release 26.12.29.1 on PyPI](https://pypi.org/project/ryan-spatial/26.12.29.1/) for release files and metadata.
 
 ```python
 from ryan_spatial.functions.qgis_project import find_qgis_projects
@@ -48,11 +48,11 @@ Python version in `wheelhouse`. Provision any native or separately managed
 requirements for the features you use.
 
 ```console
-python -m pip install --no-index --find-links ./wheelhouse "ryan-spatial==26.12.28.1"
+python -m pip install --no-index --find-links ./wheelhouse "ryan-spatial==26.12.29.1"
 ```
 
 Add an extra inside the package requirement when needed, for example
-`ryan-spatial[full]==26.12.28.1`.
+`ryan-spatial[full]==26.12.29.1`.
 
 ## API and development
 
