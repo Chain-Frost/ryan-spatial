@@ -90,11 +90,13 @@ def test_translate_vector_dataset_preserves_dangling_destination_symlink(tmp_pat
         output.symlink_to(missing_target)
     except OSError as exc:
         pytest.skip(f"File symlinks are unavailable: {exc}")
+    # Windows readlink can return an extended-length path prefix.
+    original_target = output.readlink()
 
     with pytest.raises(VectorOutputExistsError):
         translate_vector_dataset(source, output, vector_format="gpkg", layer_name="roads")
 
-    assert output.readlink() == missing_target
+    assert output.readlink() == original_target
     assert not missing_target.exists()
 
 
