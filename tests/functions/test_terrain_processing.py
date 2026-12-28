@@ -1,4 +1,4 @@
-"""Tests for ryan_library.functions.terrain_processing."""
+"""Tests for ryan_spatial.functions.terrain_processing."""
 
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pandas as pd
 
-from ryan_library.functions import terrain_processing
+from ryan_spatial.functions import terrain_processing
 
 
 class TestTileData:
@@ -109,7 +109,7 @@ class TestReadGeoTiff:
 
 
 class TestProcessTerrainFile:
-    @patch("ryan_library.functions.terrain_processing.read_geotiff")
+    @patch("ryan_spatial.functions.terrain_processing.read_geotiff")
     def test_process_terrain_file_inner_tiled(self, mock_read: MagicMock):
         """Test processing with tiling."""
         df = pd.DataFrame({"X": [0, 10], "Y": [0, 0], "Z": [1, 2]})
@@ -125,7 +125,7 @@ class TestProcessTerrainFile:
         # 0 to 5 is tile 0. 10 is in tile 2 (10 // 5 = 2).
         assert save_mock.call_count == 2
 
-    @patch("ryan_library.functions.terrain_processing.read_geotiff")
+    @patch("ryan_spatial.functions.terrain_processing.read_geotiff")
     def test_process_terrain_file_inner_no_tile(self, mock_read: MagicMock):
         """Test processing without tiling."""
         df = pd.DataFrame({"X": [0], "Y": [0], "Z": [1]})
@@ -142,7 +142,7 @@ class TestProcessTerrainFile:
         assert args[1] == Path("out_dir")
         assert args[2] == "test"  # base filename
 
-    @patch("ryan_library.functions.terrain_processing.read_geotiff")
+    @patch("ryan_spatial.functions.terrain_processing.read_geotiff")
     def test_process_terrain_file_inner_empty(self, mock_read: MagicMock):
         """Test processing empty file."""
         mock_read.return_value = pd.DataFrame(columns=["X", "Y", "Z"])
@@ -156,8 +156,8 @@ class TestProcessTerrainFile:
 
 
 class TestParallelProcessing:
-    @patch("ryan_library.functions.terrain_processing.Pool")
-    @patch("ryan_library.functions.terrain_processing.cpu_count")
+    @patch("ryan_spatial.functions.terrain_processing.Pool")
+    @patch("ryan_spatial.functions.terrain_processing.cpu_count")
     def test_parallel_process_multiple_terrain(self, mock_cpu: MagicMock, mock_pool: MagicMock):
         """Test parallel processing orchestration."""
         mock_cpu.return_value = 2

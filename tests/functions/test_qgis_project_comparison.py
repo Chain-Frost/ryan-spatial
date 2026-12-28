@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from ryan_library.functions.qgis_project_comparison import compare_qgis_projects, project_dependencies
+from ryan_spatial.functions.qgis_project_comparison import compare_qgis_projects, project_dependencies
 
 
 def _project_xml(*layers: tuple[str, str, str, str, str], project_crs: str = "EPSG:7850") -> bytes:

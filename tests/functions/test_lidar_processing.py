@@ -1,4 +1,4 @@
-"""Tests for ryan_library.functions.lidar_processing."""
+"""Tests for ryan_spatial.functions.lidar_processing."""
 
 import time
 from pathlib import Path
@@ -6,12 +6,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from ryan_library.functions import lidar_processing as lp
+from ryan_spatial.functions import lidar_processing as lp
 
 
 @pytest.fixture
 def mock_laspy_open():
-    with patch("ryan_library.functions.lidar_processing.laspy.open") as mock_open:
+    with patch("ryan_spatial.functions.lidar_processing.laspy.open") as mock_open:
         yield mock_open
 
 

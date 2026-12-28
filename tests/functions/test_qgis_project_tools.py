@@ -15,8 +15,8 @@ from zipfile import ZipFile
 
 import pytest
 
-from ryan_library.functions.qgis_auxiliary import inspect_auxiliary_storage
-from ryan_library.functions.qgis_project import (
+from ryan_spatial.functions.qgis_auxiliary import inspect_auxiliary_storage
+from ryan_spatial.functions.qgis_project import (
     _normalize_windows_network_path,
     _render_source_uri,
     local_source_path,
@@ -592,7 +592,7 @@ def test_attachment_copy_failure_cleans_only_new_outputs(tmp_path: Path) -> None
     output = tmp_path / "fixed.qgs"
     changes = plan_source_path_changes(project, relative=False)
     with (
-        patch("ryan_library.functions.qgis_project.shutil.copyfileobj", side_effect=[None, OSError("disk full")]),
+        patch("ryan_spatial.functions.qgis_project.shutil.copyfileobj", side_effect=[None, OSError("disk full")]),
         pytest.raises(OSError, match="disk full"),
     ):
         write_project_path_changes(project, output, changes)

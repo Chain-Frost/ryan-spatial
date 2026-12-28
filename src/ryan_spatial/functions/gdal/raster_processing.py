@@ -1,4 +1,4 @@
-# ryan_library/functions/gdal/raster_processing.py
+# ryan_spatial/functions/gdal/raster_processing.py
 """Low-level, Python-native GDAL operations used by the raster workflows.
 
 The helpers in this module deliberately avoid QGIS/OSGeo4W executable paths
@@ -26,7 +26,7 @@ import numpy as np
 from loguru import logger
 from osgeo import gdal, ogr
 
-from ryan_library.functions.gdal.vector_conversion import VectorFormat, resolve_vector_format
+from ryan_spatial.functions.gdal.vector_conversion import VectorFormat, resolve_vector_format
 
 RasterProfile = Literal["tuflow", "efficient"]
 OverviewResampling = Literal["nearest", "average", "bilinear", "cubic", "mode"]

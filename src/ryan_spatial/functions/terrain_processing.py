@@ -1,4 +1,4 @@
-# ryan_library/functions/terrain_processing.py
+# ryan_spatial/functions/terrain_processing.py
 """Shared GeoTIFF-to-tabular terrain processing helpers."""
 
 from typing import TypeAlias
@@ -16,9 +16,8 @@ import numpy.typing as npt
 import pandas as pd
 import rasterio
 from loguru import logger
+from ryan_core.functions.loguru_helpers import LogQueue, finish_worker_pool, worker_initializer
 from tqdm import tqdm
-
-from .loguru_helpers import LogQueue, finish_worker_pool, worker_initializer
 
 NodataValue: TypeAlias = int | float
 NodataValues: TypeAlias = NodataValue | Sequence[NodataValue] | None

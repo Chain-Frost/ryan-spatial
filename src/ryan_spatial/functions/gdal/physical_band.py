@@ -4,8 +4,7 @@ from pathlib import Path
 from typing import Protocol
 
 import numpy as np
-
-from ..hydrology.units import Quantity
+from ryan_core.functions.engineering_units import Quantity
 
 _METRE_UNITS = frozenset({"m", "metre", "meter", "metres", "meters"})
 

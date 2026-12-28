@@ -14,8 +14,8 @@ import numpy.typing as npt
 import rasterio
 from loguru import logger
 from rasterio.enums import MaskFlags
+from ryan_core.functions.engineering_units import convert_value
 
-from ..hydrology.units import convert_value
 from .physical_band import PhysicalBandMetadata, validate_unscaled_band
 
 

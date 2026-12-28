@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from ryan_library.functions.gdal.physical_band import validate_unscaled_band
+from ryan_spatial.functions.gdal.physical_band import validate_unscaled_band
 
 
 @dataclass

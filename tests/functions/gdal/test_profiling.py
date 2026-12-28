@@ -11,7 +11,7 @@ import rasterio
 from rasterio.transform import from_origin
 from shapely.geometry import LineString
 
-from ryan_library.functions.gdal.profiling import (
+from ryan_spatial.functions.gdal.profiling import (
     RasterSamplingError,
     interpolate_short_nan_gaps,
     sample_raster_along_line,

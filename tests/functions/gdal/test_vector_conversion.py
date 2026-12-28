@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from ryan_library.functions.gdal.vector_conversion import (
+from ryan_spatial.functions.gdal.vector_conversion import (
     VectorOutputExistsError,
     get_unique_attribute_values,
     get_vector_layer_names,
