@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "ryan-spatial"
+version = "0.0.0.dev0"
+description = "Raster and vector processing, terrain, LiDAR and QGIS project inspection"
+readme = "README.md"
+license = "SUL-1.0"
+requires-python = ">=3.11"
+dependencies = ["ryan-engineering-core", "affine", "fiona", "geopandas", "laspy>=2.7", "lazrs>=0.9", "loguru", "numpy", "pandas", "pyproj", "rasterio", "scipy", "shapely", "tqdm", "typing_extensions"]
+[tool.setuptools.packages.find]
+where = ["src"]
+[tool.setuptools.package-data]
+"*" = ["*.json"]
+[tool.pytest.ini_options]
+addopts = "--import-mode=importlib"
+markers = ["slow: optional longer-running integration checks"]
