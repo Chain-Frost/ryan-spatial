@@ -337,7 +337,7 @@ def build_vrt(
     target_aligned_pixels: bool = False,
     resample_alg: int | None = None,
     strict: bool = False,
-) -> Path:
+) -> Path | str:
     """Build a virtual mosaic or optional overlapping-pixel reduction.
 
     GDAL 3.12+ supports pixel functions such as ``max`` for true cell-wise
@@ -379,7 +379,8 @@ def build_vrt(
     # Convert to a host Path only for ordinary files; Path.absolute() would
     # corrupt "/vsimem/" into a drive-qualified Windows filesystem path.
     output_text = str(output)
-    if not output_text.startswith(tuple(gdal.GetFileSystemsPrefixes())):
+    is_virtual = output_text.startswith(tuple(gdal.GetFileSystemsPrefixes()))
+    if not is_virtual:
         output_path = Path(output).absolute()
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_text = str(output_path)
@@ -408,7 +409,7 @@ def build_vrt(
         dataset.FlushCache()
         dataset = None
     logger.info("Created VRT: {}", output_text)
-    return Path(output_text)
+    return output_text if is_virtual else Path(output_text)
 
 
 def calculate_flood_extent(

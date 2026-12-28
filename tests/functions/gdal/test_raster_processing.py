@@ -62,8 +62,9 @@ def test_vrt_preserves_vsimem_identifier(tmp_path: Path) -> None:
     make_raster(path, np.array([[7, 8], [9, 10]]), origin_x=0)
     vrt_name = "/vsimem/test_maximum_vrt_no_windows_drive.vrt"
     try:
-        build_vrt([path], vrt_name, source_nodata=-9999.0, vrt_nodata=-9999.0)
-        dataset = gdal.Open(vrt_name)
+        result = build_vrt([path], vrt_name, source_nodata=-9999.0, vrt_nodata=-9999.0)
+        assert result == vrt_name
+        dataset = gdal.Open(str(result))
         assert dataset is not None
         np.testing.assert_array_equal(
             dataset.ReadAsArray(),
