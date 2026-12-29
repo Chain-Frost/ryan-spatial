@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import rasterio
-from rasterio.transform import from_origin
+from affine import Affine
 from shapely.geometry import LineString
 
 from ryan_spatial.functions.gdal.profiling import (
@@ -28,7 +28,7 @@ def _write_raster(path: Path, values: np.ndarray, *, nodata: float = -999.0) -> 
         count=1,
         dtype="float64",
         crs="EPSG:28351",
-        transform=from_origin(0.0, float(values.shape[0]), 1.0, 1.0),
+        transform=Affine(1.0, 0, 0.0, 0, -1.0, float(values.shape[0])),
         nodata=nodata,
     ) as destination:
         destination.write(values.astype(np.float64), 1)
@@ -112,3 +112,23 @@ def test_sampling_errors_are_not_converted_to_nan_profiles(tmp_path: Path) -> No
             tmp_path / "missing.tif",
             spacing=0.5,
         )
+
+
+def test_sheared_grid_preserves_cell_centres_and_interpolated_midpoint(tmp_path: Path) -> None:
+    raster = tmp_path / "sheared.tif"
+    with rasterio.open(
+        raster,
+        "w",
+        driver="GTiff",
+        width=4,
+        height=4,
+        count=1,
+        dtype="float64",
+        transform=Affine(2, 0.5, 100, 0.25, -3, 200),
+    ) as destination:
+        destination.write(np.arange(16, dtype=np.float64).reshape(4, 4), 1)
+
+    # Row 1, columns 1 and 2. The column vector changes both world coordinates.
+    line = LineString(((103.75, 195.875), (105.75, 196.125)))
+    _, values = sample_raster_along_line(line, raster, spacing=1.1)
+    np.testing.assert_allclose(values, [5, 5.5, 6], rtol=0, atol=1e-12)

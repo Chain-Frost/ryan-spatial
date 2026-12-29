@@ -9,7 +9,6 @@ import rasterio
 from affine import Affine
 from numpy.typing import NDArray
 from rasterio.crs import CRS
-from rasterio.transform import from_origin
 from rasterio.warp import transform_bounds
 
 from ryan_spatial.functions.gdal.terrain_crop import allocate_retained_coverage
@@ -35,12 +34,12 @@ def _write(path: Path, values: NDArray[np.float64], crs: CRS, transform: Affine)
 def test_colocated_horizontal_mixed_crs_priority_and_elevations(tmp_path: Path) -> None:
     projected, geographic = CRS.from_epsg(28350), CRS.from_epsg(4326)
     fine, coarse = tmp_path / "fine.tif", tmp_path / "coarse.tif"
-    _write(coarse, np.full((100, 100), 123.0), geographic, from_origin(115.0, -31.0, 0.0003, 0.0003))
+    _write(coarse, np.full((100, 100), 123.0), geographic, Affine(0.0003, 0, 115.0, 0, -0.0003, -31.0))
     west, south, east, north = transform_bounds(geographic, projected, 115.0, -31.03, 115.03, -31.0)
     x, y = round((west + east) / 2) - 50, round((south + north) / 2) + 50
     fine_values = np.full((100, 100), 200.0)
     fine_values[45:55, 45:55] = -9999
-    _write(fine, fine_values, projected, from_origin(x, y, 1, 1))
+    _write(fine, fine_values, projected, Affine(1, 0, x, 0, -1, y))
     sources = [fine, coarse]
     before = [hashlib.sha256(path.read_bytes()).hexdigest() for path in sources]
     result = compose_terrain(
@@ -73,7 +72,7 @@ def _raster(path: Path, pixels: NDArray[np.generic], *, west: float, north: floa
         width=pixels.shape[1],
         height=pixels.shape[0],
         crs="EPSG:28350",
-        transform=from_origin(west, north, 1, 1),
+        transform=Affine(1, 0, west, 0, -1, north),
         dtype="float32",
         nodata=-9999,
     ) as output:

@@ -7,8 +7,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 import rasterio
+from affine import Affine
 from numpy.typing import NDArray
-from rasterio.transform import from_origin
 from rasterio.windows import Window
 
 from ryan_spatial.functions.gdal.raster_recompression import (
@@ -22,7 +22,7 @@ from ryan_spatial.functions.gdal.raster_recompression import (
     verify_stream_copy_output,
 )
 
-TRANSFORM = from_origin(411000.0, 6500000.0, 2.0, 3.0)
+TRANSFORM = Affine(2.0, 0, 411000.0, 0, -3.0, 6500000.0)
 NODATA = -9999.0
 WIDTH = 7
 HEIGHT = 5
