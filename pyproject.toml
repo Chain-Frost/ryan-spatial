@@ -10,7 +10,7 @@ license = "SUL-1.0"
 license-files = ["LICENSE", "NOTICES.md"]
 requires-python = ">=3.11"
 dependencies = [
-  "ryan-core==26.12.28.1",
+  "ryan-core>=26.12.28.1",
   "loguru",
   "numpy",
 ]
