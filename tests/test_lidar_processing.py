@@ -39,7 +39,8 @@ def test_convert_laz_to_las_success(tmp_path: Path, mock_laspy_open: MagicMock) 
     mock_laspy_open.assert_any_call(output.resolve(), mode="w", header="dummy_header", do_compress=False)
 
 
-def test_convert_laz_to_las_overwrite(tmp_path: Path, mock_laspy_open: MagicMock) -> None:
+@pytest.mark.usefixtures("mock_laspy_open")
+def test_convert_laz_to_las_overwrite(tmp_path: Path) -> None:
     source = tmp_path / "in.laz"
     source.write_text("dummy")
     output = tmp_path / "out.las"
