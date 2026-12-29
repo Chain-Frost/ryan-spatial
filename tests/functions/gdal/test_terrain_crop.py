@@ -1,13 +1,16 @@
-"""Native-grid terrain crops preserve fallbacks where later coverage is incomplete."""
+"""Native-grid terrain crop coverage, priority and output integrity."""
 
+from dataclasses import replace
 from pathlib import Path
 
+import fiona
 import numpy as np
 import pytest
 import rasterio
 from affine import Affine
 from numpy.typing import NDArray
 from rasterio.crs import CRS
+from shapely.geometry import box, mapping
 
 pytest.importorskip("osgeo.gdal")
 
@@ -120,3 +123,52 @@ def test_planner_refuses_oversize_grid_before_opening_sources(tmp_path: Path) ->
     layer = TerrainLayer(1, 1, missing, None, missing.name, "Read GRID Zpts == missing.tif")
     with pytest.raises(ValueError, match="Unsafe terrain planning grid size 4x4"):
         build_plan([layer], tmp_path / "products", BOUNDS, SOURCE_CRS, 1.0, 0.0, max_cells=8)
+
+
+def test_polygon_clip_requires_full_planning_cell_coverage_to_remove_fallback(tmp_path: Path) -> None:
+    fallback = _terrain(tmp_path / "fallback.tif", np.full((4, 4), 10.0, dtype=np.float32))
+    survey = _terrain(tmp_path / "survey.tif", np.full((4, 4), 20.0, dtype=np.float32), order=2)
+    clip = tmp_path / "survey_clip.gpkg"
+    with fiona.open(
+        clip,
+        "w",
+        driver="GPKG",
+        crs=SOURCE_CRS,
+        schema={"geometry": "Polygon", "properties": {}},
+    ) as vector:
+        vector.write({"geometry": mapping(box(X + 1.25, Y, X + 4.0, Y + 4.0)), "properties": {}})
+
+    output = tmp_path / "products"
+    grid, plan = build_plan([fallback, replace(survey, mask=clip)], output, BOUNDS, SOURCE_CRS, 2.0, 0.0)
+    assert plan[1].active_cells == 4
+    assert plan[0].responsibility_cells == 2
+    np.testing.assert_array_equal(plan[0].retained_mask, [[True, False], [True, False]])
+    for item in plan:
+        write_layer(item, grid, BOUNDS, conservative_native=True)
+    with rasterio.open(plan[0].output) as result:
+        assert result.transform == Affine(1.0, 0.0, X, 0.0, -1.0, Y + 4.0)
+        np.testing.assert_array_equal(result.read(1), np.full((4, 2), 10.0, dtype=np.float32))
+
+    qa = write_coverage_qa(output, grid, BOUNDS, plan, certify_native=True)
+    assert qa["uncertified_native_planning_cells"] == 0
+    assert qa["unpreserved_priority_source_cells"] == 0
+
+
+def test_failed_native_verification_removes_crop_and_preserves_source(tmp_path: Path) -> None:
+    values = np.ones((4, 4), dtype=np.float32)
+    values[0, 0] = NODATA
+    layer = _terrain(tmp_path / "terrain.tif", values)
+    with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True), rasterio.open(layer.source, "r+") as source:
+        # The explicit validity mask takes precedence over the declared NoData value.
+        source.write_mask(np.full(values.shape, 255, dtype=np.uint8))
+    with rasterio.open(layer.source) as source:
+        assert source.read_masks(1)[0, 0] == 255
+    source_bytes = layer.source.read_bytes()
+
+    output = tmp_path / "products"
+    grid, (planned,) = build_plan([layer], output, BOUNDS, SOURCE_CRS, 2.0, 0.0)
+    with pytest.raises(ValueError, match="Prepared terrain lost native priority coverage or values"):
+        write_layer(planned, grid, BOUNDS, conservative_native=True)
+
+    assert list(output.iterdir()) == []
+    assert layer.source.read_bytes() == source_bytes
