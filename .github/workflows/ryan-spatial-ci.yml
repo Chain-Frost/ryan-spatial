@@ -134,7 +134,27 @@ jobs:
           python -m pip install "${wheels[0]}[full]" pytest psutil
           python -m pip check
           python -I ci/smoke.py
+      - name: Require native VRT maximum support on Windows 3.15
+        if: runner.os == 'Windows' && matrix.python == '3.15'
+        run: |
+          python -I -c "from osgeo import gdal; import sys; sys.exit(int(gdal.VersionInfo('VERSION_NUM')) < 3120000)"
       - run: python -m pytest -q tests
+      - name: Fetch reviewed Ryan Tools compatibility probe
+        if: runner.os == 'Windows' && matrix.python == '3.11'
+        uses: actions/checkout@v6
+        with:
+          repository: Chain-Frost/ryan-tools
+          ref: cc9b7dd95804d63998c4b0ccee2d4584802f547e
+          path: .consumer
+          persist-credentials: false
+          sparse-checkout: repo-scripts/migration
+      - name: Exercise the installed candidate through published Ryan Tools
+        if: runner.os == 'Windows' && matrix.python == '3.11'
+        run: |
+          # Run last so the consumer cannot supply dependencies to the owner tests.
+          python -m pip install --only-binary=:all: loguru
+          python -m pip install --only-binary=:all: --no-deps ryan-tools
+          python -I .consumer/repo-scripts/migration/check_candidate.py ryan-spatial dist/*.whl
   typing:
     name: Strict typing
     runs-on: windows-latest
