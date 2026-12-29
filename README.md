@@ -2,6 +2,10 @@
 
 Raster and vector processing, terrain analysis, LiDAR and QGIS project inspection.
 
+[Install](#install-from-pypi) · [Example](#list-qgis-layer-sources) ·
+[Extras](#optional-features) · [Offline install](#install-offline) ·
+[Validation and related projects](#validation-and-related-projects)
+
 ## Install from PyPI
 
 Use Python 3.11 or later. The CI runtime matrix covers Python 3.11, 3.13 and 3.15.
@@ -10,13 +14,22 @@ Use Python 3.11 or later. The CI runtime matrix covers Python 3.11, 3.13 and 3.1
 python -m pip install ryan-spatial
 ```
 
-See [release 26.12.29.1 on PyPI](https://pypi.org/project/ryan-spatial/26.12.29.1/) for release files and metadata.
+See [ryan-spatial on PyPI](https://pypi.org/project/ryan-spatial/) for release files and metadata.
+
+## List QGIS layer sources
 
 ```python
-from ryan_spatial.functions.qgis_project import find_qgis_projects
+from pathlib import Path
 
-assert callable(find_qgis_projects)
+from ryan_spatial.functions.qgis_project import project_layer_sources
+
+for layer in project_layer_sources(Path("catchment.qgz")):
+    print(layer.name, layer.provider, layer.uri)
 ```
+
+Use a local `.qgs` or `.qgz` project. This reads the declared source URIs
+without opening layer data or launching QGIS. Check source accessibility,
+coordinate reference systems and layer contents separately.
 
 ## Optional features
 
@@ -54,9 +67,14 @@ python -m pip install --no-index --find-links ./wheelhouse "ryan-spatial"
 Add an extra inside the package requirement when needed, for example
 `ryan-spatial[full]`.
 
-## API and development
+## Validation and related projects
 
-This repository owns reusable geospatial operations. TUFLOW-specific grid and model workflows belong in [ryan-tuflow](https://github.com/Chain-Frost/ryan-tuflow). The [source API](src/ryan_spatial/functions/qgis_project.py) uses the `ryan_spatial` namespace.
+Before combining rasters, check the CRS and its units, affine transform,
+grid alignment and NoData mask. Check projected linear units before deriving
+areas or volumes. See the [QGIS project API](src/ryan_spatial/functions/qgis_project.py)
+and [raster grid checks](src/ryan_spatial/functions/gdal/raster_grid.py).
+
+[ryan-tuflow](https://github.com/Chain-Frost/ryan-tuflow) owns TUFLOW-specific grid and model workflows.
 [Ryan Tools](https://github.com/Chain-Frost/ryan-tools) owns full workflows, scripts, MCP integration and
 legacy import compatibility. See the [compatibility map](https://github.com/Chain-Frost/ryan-tools/blob/main/repo-scripts/migration/compatibility-map.tsv)
 for existing imports and their owners.
