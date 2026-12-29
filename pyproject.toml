@@ -40,5 +40,5 @@ where = ["src"]
 [tool.setuptools.package-data]
 "*" = ["*.json"]
 [tool.pytest.ini_options]
-addopts = "--import-mode=importlib"
+addopts = "--import-mode=importlib --strict-markers -rs"
 markers = ["slow: optional longer-running integration checks"]
