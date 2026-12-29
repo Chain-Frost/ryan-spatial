@@ -139,6 +139,26 @@ def test_rejects_explicit_mask_without_creating_stream_output(
         np.testing.assert_array_equal(dataset.read_masks(1), np.where(values == NODATA, 0, 255))
 
 
+def test_exact_verification_detects_changed_mask_with_identical_pixels(
+    source_raster: tuple[Path, NDArray[np.float32]], tmp_path: Path
+) -> None:
+    source, values = source_raster
+    output = tmp_path / "compressed.tif"
+    stream_copy_float32_geotiff(source, output, threads="1")
+    original_mask = np.where(values == NODATA, 0, 255).astype(np.uint8)
+    changed_mask = original_mask.copy()
+    changed_mask[2, 3] = 0
+
+    for path, mask in ((source, original_mask), (output, changed_mask)):
+        with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True), rasterio.open(path, "r+") as dataset:
+            dataset.write_mask(mask)
+
+    assert compare_raster_metadata(source, output) is None
+    assert verify_rasters_exact(source, output, max_window_cells=WINDOW_CELLS) == (
+        "band 1 validity mask differs at row 2"
+    )
+
+
 def test_changed_source_snapshot_and_existing_destination(
     source_raster: tuple[Path, NDArray[np.float32]], tmp_path: Path
 ) -> None:
