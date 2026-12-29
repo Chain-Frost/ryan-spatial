@@ -130,3 +130,38 @@ def test_geotiff_translation_and_external_overview_leave_source_untouched(depth:
         translate_to_geotiff(depth, translated)
     assert depth.read_bytes() == source_bytes
     assert translated.read_bytes() == translated_bytes
+
+
+def test_invalid_raster_raises_gdal_errors_without_publishing_outputs(tmp_path: Path) -> None:
+    source = tmp_path / "invalid.tif"
+    source_bytes = b"This file is not a TIFF."
+    source.write_bytes(source_bytes)
+
+    for reader in (read_raster_band, read_masked_raster_band):
+        with pytest.raises(RuntimeError, match=source.name):
+            reader(source)
+    with pytest.raises(RuntimeError, match=source.name):
+        build_external_overviews(source, levels=(2,), threads="1")
+    with pytest.raises(RuntimeError, match=source.name):
+        translate_to_geotiff(source, tmp_path / "translated.tif", threads="1")
+    with pytest.raises(RuntimeError, match=source.name):
+        calculate_flood_extent(source, tmp_path / "flood.tif", 2.0, threads="1")
+    with pytest.raises(RuntimeError, match=source.name):
+        polygonize_flood_extent(source, tmp_path / "flood.gpkg")
+
+    assert list(tmp_path.iterdir()) == [source]
+    assert source.read_bytes() == source_bytes
+
+
+def test_overwrite_refuses_a_hard_link_to_the_raster_source(depth: Path, tmp_path: Path) -> None:
+    output = tmp_path / "alias.tif"
+    output.hardlink_to(depth)
+    source_bytes = depth.read_bytes()
+
+    with pytest.raises(ValueError, match="Input and output paths are identical"):
+        translate_to_geotiff(depth, output, overwrite=True)
+    with pytest.raises(ValueError, match="Input and output paths are identical"):
+        calculate_flood_extent(depth, output, 2.0, overwrite=True)
+
+    assert output.samefile(depth)
+    assert depth.read_bytes() == source_bytes
