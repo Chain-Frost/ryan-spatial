@@ -8,7 +8,7 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 import rasterio
-from rasterio.transform import from_origin
+from affine import Affine
 
 from ryan_spatial.functions.gdal.stage_storage import compute_stage_storage, find_elevation_bounds
 
@@ -47,7 +47,7 @@ def _write_dem(
             count=1,
             dtype=data.dtype,
             crs=crs,
-            transform=from_origin(0.0, 10.0, 1.0, 1.0),
+            transform=Affine(1.0, 0, 0.0, 0, -1.0, 10.0),
             nodata=-9999.0,
         ),
     )

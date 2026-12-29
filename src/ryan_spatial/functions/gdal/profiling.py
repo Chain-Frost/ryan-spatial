@@ -233,15 +233,12 @@ def sample_raster_along_line(
             if source.nodata is not None:
                 band[band == source.nodata] = np.nan
 
-            inverse_transform = ~window_transform
-            pixel_coordinates = np.asarray(
-                [inverse_transform * (float(x), float(y)) for x, y in coordinates],
-                dtype=np.float64,
-            )
-            # Affine pixel coordinates address cell corners. Array values are
-            # located at cell centres, hence the half-cell shift.
-            cols = np.asarray(pixel_coordinates[:, 0] - 0.5, dtype=np.float64)
-            rows = np.asarray(pixel_coordinates[:, 1] - 0.5, dtype=np.float64)
+            # Apply both affine basis vectors to the complete coordinate arrays.
+            # Inverse coordinates refer to pixel corners, so shift to cell centres.
+            inverse = ~window_transform
+            x, y = coordinates.T
+            cols = np.asarray(inverse.a * x + inverse.b * y + inverse.c - 0.5, dtype=np.float64)
+            rows = np.asarray(inverse.d * x + inverse.e * y + inverse.f - 0.5, dtype=np.float64)
 
             if method == "nearest":
                 values = _nearest_sample(band, rows, cols)
