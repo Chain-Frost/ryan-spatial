@@ -48,11 +48,11 @@ Python version in `wheelhouse`. Provision any native or separately managed
 requirements for the features you use.
 
 ```console
-python -m pip install --no-index --find-links ./wheelhouse "ryan-spatial==26.12.29.1"
+python -m pip install --no-index --find-links ./wheelhouse "ryan-spatial"
 ```
 
 Add an extra inside the package requirement when needed, for example
-`ryan-spatial[full]==26.12.29.1`.
+`ryan-spatial[full]`.
 
 ## API and development
 
