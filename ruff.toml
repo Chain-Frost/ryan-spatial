@@ -107,7 +107,7 @@ convention = "numpy"
 
 [lint.per-file-ignores]
 # Match the scientific modules selected in pyproject.toml.
-"!{src/ryan_spatial/functions/gdal/raster_grid.py,src/ryan_spatial/functions/gdal/terrain_mosaic.py,src/ryan_spatial/functions/gdal/terrain_crop.py,src/ryan_spatial/functions/gdal/physical_band.py,src/ryan_spatial/functions/gdal/stage_storage.py,src/ryan_spatial/functions/geometry/raster_coordinates.py,src/ryan_spatial/functions/terrain_processing.py}" = ["D"]
+"!{src/ryan_spatial/functions/gdal/raster_grid.py,src/ryan_spatial/functions/gdal/terrain_mosaic.py,src/ryan_spatial/functions/gdal/terrain_crop.py,src/ryan_spatial/functions/gdal/physical_band.py,src/ryan_spatial/functions/gdal/stage_storage.py,src/ryan_spatial/functions/geometry/raster_coordinates.py,src/ryan_spatial/functions/terrain_processing.py,src/ryan_spatial/functions/gdal/profiling.py,src/ryan_spatial/functions/lidar_processing.py,src/ryan_spatial/functions/qgis_project_comparison.py}" = ["D"]
 "tests/**/*.py" = ["A", "E402", "INP001", "N", "S101", "S108", "SLF001"]
 "src/ryan_spatial/functions/gdal/profiling.py" = ["C901"]
 "src/ryan_spatial/functions/gdal/vector_conversion.py" = ["C901"]

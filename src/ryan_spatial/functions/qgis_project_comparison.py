@@ -67,10 +67,12 @@ class QgisProjectComparison:
 
     @property
     def project_crs_changed(self) -> bool:
+        """Return whether the stored project CRS authid differs."""
         return self.original_crs != self.updated_crs
 
     @property
     def has_changes(self) -> bool:
+        """Return whether the comparison found a layer or project CRS change."""
         return self.project_crs_changed or bool(self.layer_changes)
 
 
@@ -110,12 +112,50 @@ def _project_structure(path: Path) -> tuple[str, dict[str, QgisLayerStructure]]:
 
 
 def compare_qgis_projects(original_project: Path, updated_project: Path) -> QgisProjectComparison:
-    """Compare two QGS/QGZ files by layer ID without opening sources or writing files.
+    """Compare two QGIS projects by layer ID using their stored XML.
 
-    Changes cover layer presence, names, provider identifiers, verbatim source
-    URIs, layer CRS authids and project CRS authid. Layer ordering, visibility,
-    groups, relations, styling and provider interpretation are out of scope.
-    Missing/duplicate layer IDs raise rather than invent a matching heuristic.
+    Parameters
+    ----------
+    original_project : pathlib.Path
+        Baseline QGS or QGZ project.
+    updated_project : pathlib.Path
+        QGS or QGZ project to compare against the baseline.
+
+    Returns
+    -------
+    QgisProjectComparison
+        Project CRS authids and layer additions, removals and modifications
+        ordered by layer ID. Changes cover names, provider identifiers,
+        verbatim source URIs and layer CRS authids.
+
+    Raises
+    ------
+    ValueError
+        If layer identifiers are missing or duplicated, or if project
+        format or archive contents prevent reading the QGS XML.
+    xml.etree.ElementTree.ParseError
+        If the project XML is malformed.
+
+    Notes
+    -----
+    This compares the stored identifiers and XML text without opening
+    sources or testing CRS equivalence. Layer ordering, visibility,
+    groups, relations and styling fall outside the structural comparison.
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> from ryan_spatial.functions.qgis_project_comparison import compare_qgis_projects
+    >>> with TemporaryDirectory() as folder:
+    ...     before = Path(folder) / "before.qgs"
+    ...     after = Path(folder) / "after.qgs"
+    ...     xml = "<qgis><projectCrs><spatialrefsys><authid>{}</authid></spatialrefsys></projectCrs></qgis>"
+    ...     _ = before.write_text(xml.format("EPSG:7850"), encoding="utf-8")
+    ...     _ = after.write_text(xml.format("EPSG:7851"), encoding="utf-8")
+    ...     comparison = compare_qgis_projects(before, after)
+    >>> comparison.project_crs_changed, comparison.layer_changes
+    (True, ())
     """
     original_crs, original_layers = _project_structure(original_project)
     updated_crs, updated_layers = _project_structure(updated_project)
@@ -169,11 +209,36 @@ class QgisDependency:
 def project_dependencies(
     project: Path, *, check_files: bool = False, drive_mappings: QgisDriveMappings = ()
 ) -> list[QgisDependency]:
-    """Inventory sources without opening datasets or emitting service connection strings.
+    """Inventory XML layer dependencies and optionally check local paths.
 
-    Keep missing and repeated IDs so users can diagnose an unsafe comparison.
-    Count references to the same lexical file, including separate GeoPackage tables.
-    Optional existence checks can access mapped drives or network shares.
+    Parameters
+    ----------
+    project : pathlib.Path
+        QGS or QGZ project to inspect.
+    check_files : bool, optional
+        Probe the availability of resolved local paths without opening
+        datasets. This can access mapped drives or network shares.
+    drive_mappings : QgisDriveMappings, optional
+        Explicit Windows drive to absolute UNC share mappings used for
+        source path resolution on Windows.
+
+    Returns
+    -------
+    list of QgisDependency
+        One row per layer occurrence, in project XML order. Missing and
+        duplicate IDs are retained with diagnostics. Reference counts
+        group lexical paths, including different tables of one package.
+        Unresolved and non-file layers have no path or reference count.
+        Availability is None when a path was unresolved or left unchecked.
+        Service connection strings are omitted.
+
+    Raises
+    ------
+    ValueError
+        If drive mappings are invalid or project format or archive contents
+        prevent reading the QGS XML.
+    xml.etree.ElementTree.ParseError
+        If the project XML is malformed.
     """
     validate_drive_mappings(drive_mappings)
     layers = project_layer_sources(project)
