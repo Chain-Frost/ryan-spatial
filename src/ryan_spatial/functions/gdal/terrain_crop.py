@@ -16,7 +16,8 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING as _TYPE_CHECKING
+from typing import Any, cast
 
 import fiona
 import geopandas as gpd
@@ -39,8 +40,8 @@ from shapely.geometry import box, mapping, shape
 
 from .raster_processing import RasterProfile, geotiff_creation_options
 
-if TYPE_CHECKING:
-    from rasterio.io import DatasetReader
+if _TYPE_CHECKING:
+    from rasterio.io import DatasetReader as _DatasetReader
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,7 +399,7 @@ def build_plan(
     return grid, plan
 
 
-def _source_window(source: DatasetReader, bounds: tuple[float, float, float, float]) -> Window:
+def _source_window(source: _DatasetReader, bounds: tuple[float, float, float, float]) -> Window:
     left, bottom, right, top = bounds
     col_start = math.floor((left - source.transform.c) / source.transform.a)
     col_stop = math.ceil((right - source.transform.c) / source.transform.a)
@@ -432,7 +433,7 @@ def _retained_bounds(
     return west, south, east, north
 
 
-def _output_profile(source: DatasetReader, window: Window, output_profile: RasterProfile) -> dict[str, Any]:
+def _output_profile(source: _DatasetReader, window: Window, output_profile: RasterProfile) -> dict[str, Any]:
     profile = dict(source.profile)
     width, height = int(window.width), int(window.height)
     options = dict(option.split("=", maxsplit=1) for option in geotiff_creation_options(output_profile, "ALL_CPUS"))
@@ -479,7 +480,7 @@ def _native_retention(
 
 
 def _verify_native_crop(
-    source: DatasetReader, source_window: Window, planned: PlannedLayer, grid: PlanningGrid, bounds: AnalysisBounds
+    source: _DatasetReader, source_window: Window, planned: PlannedLayer, grid: PlanningGrid, bounds: AnalysisBounds
 ) -> None:
     """Read back the retained native grid; refuse changed masks or elevations."""
     with rasterio.open(planned.output) as output:

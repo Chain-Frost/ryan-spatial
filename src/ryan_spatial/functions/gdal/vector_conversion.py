@@ -4,30 +4,34 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-from collections.abc import Iterator
-from contextlib import AbstractContextManager
-from importlib import import_module
+from collections.abc import Iterator as _Iterator
+from contextlib import AbstractContextManager as _AbstractContextManager
 from pathlib import Path
-from typing import Literal, NamedTuple, Protocol, cast
+from typing import Any as Any
+from typing import Literal, NamedTuple
+from typing import Protocol as _Protocol
+from typing import cast as _cast
+
+from osgeo import gdal  # pyright: ignore[reportMissingTypeStubs]
 
 
-class _VectorFeature(Protocol):
+class _VectorFeature(_Protocol):
     def GetFieldAsString(self, index: int, /) -> str: ...  # noqa: N802
 
 
-class _VectorLayerDefinition(Protocol):
+class _VectorLayerDefinition(_Protocol):
     def GetFieldIndex(self, name: str, /) -> int: ...  # noqa: N802
 
 
-class _VectorLayer(Protocol):
+class _VectorLayer(_Protocol):
     def GetName(self) -> str: ...  # noqa: N802
 
     def GetLayerDefn(self) -> _VectorLayerDefinition: ...  # noqa: N802
 
-    def __iter__(self) -> Iterator[_VectorFeature]: ...
+    def __iter__(self) -> _Iterator[_VectorFeature]: ...
 
 
-class _VectorDataset(Protocol):
+class _VectorDataset(_Protocol):
     def GetLayerCount(self) -> int: ...  # noqa: N802
 
     def GetLayerByIndex(self, index: int, /) -> _VectorLayer | None: ...  # noqa: N802
@@ -41,11 +45,11 @@ class _VectorDataset(Protocol):
     def FlushCache(self) -> object: ...  # noqa: N802
 
 
-class _GdalVectorApi(Protocol):
+class _GdalVectorApi(_Protocol):
     OF_VECTOR: int
     OF_READONLY: int
 
-    def ExceptionMgr(self) -> AbstractContextManager[object]: ...  # noqa: N802
+    def ExceptionMgr(self) -> _AbstractContextManager[object]: ...  # noqa: N802
 
     def GetDriverByName(self, name: str, /) -> object | None: ...  # noqa: N802
 
@@ -65,7 +69,7 @@ class _GdalVectorApi(Protocol):
 
 
 # Type the SWIG bindings once at the boundary. These protocols retain GDAL's spellings.
-gdal = cast(_GdalVectorApi, import_module("osgeo.gdal"))
+_gdal = _cast(_GdalVectorApi, gdal)
 
 VectorFormat = Literal["fgb", "geojson", "gpkg", "shp", "sqlite", "dxf", "kml"]
 
@@ -106,8 +110,8 @@ def resolve_vector_format(value: str) -> tuple[VectorFormat, VectorFormatSpec]:
 def require_vector_driver(vector_format: str) -> tuple[VectorFormat, VectorFormatSpec]:
     """Resolve a vector format and verify that its GDAL driver is available."""
     normalized, spec = resolve_vector_format(vector_format)
-    with gdal.ExceptionMgr():
-        if gdal.GetDriverByName(spec.driver) is None:
+    with _gdal.ExceptionMgr():
+        if _gdal.GetDriverByName(spec.driver) is None:
             msg = f"The active GDAL installation does not provide the '{spec.driver}' driver"
             raise RuntimeError(msg)
     return normalized, spec
@@ -116,8 +120,8 @@ def require_vector_driver(vector_format: str) -> tuple[VectorFormat, VectorForma
 def get_vector_layer_names(source: str | Path) -> list[str]:
     """Return vector layer names in source order."""
     source_path = Path(source).absolute()
-    with gdal.ExceptionMgr():
-        source_dataset = gdal.OpenEx(str(source_path), gdal.OF_VECTOR)
+    with _gdal.ExceptionMgr():
+        source_dataset = _gdal.OpenEx(str(source_path), _gdal.OF_VECTOR)
         if source_dataset is None:
             msg = f"GDAL could not open vector dataset {source_path}"
             raise RuntimeError(msg)
@@ -137,8 +141,8 @@ def get_vector_layer_names(source: str | Path) -> list[str]:
 def get_unique_attribute_values(source: str | Path, layer_name: str, attribute_name: str) -> list[str]:
     """Return sorted, non-empty distinct text values from one vector field."""
     source_path = Path(source).absolute()
-    with gdal.ExceptionMgr():
-        source_dataset = gdal.OpenEx(str(source_path), gdal.OF_VECTOR | gdal.OF_READONLY)
+    with _gdal.ExceptionMgr():
+        source_dataset = _gdal.OpenEx(str(source_path), _gdal.OF_VECTOR | _gdal.OF_READONLY)
         if source_dataset is None:
             msg = f"GDAL could not open vector dataset {source_path}"
             raise RuntimeError(msg)
@@ -202,15 +206,15 @@ def translate_vector_dataset(
     published_files: list[Path] = []
 
     try:
-        options = gdal.VectorTranslateOptions(
+        options = _gdal.VectorTranslateOptions(
             format=spec.driver,
             layers=[layer_name] if layer_name is not None else None,
             srcSRS=src_srs,
             dstSRS=dst_srs,
             where=where,
         )
-        with gdal.ExceptionMgr():
-            output_dataset = gdal.VectorTranslate(
+        with _gdal.ExceptionMgr():
+            output_dataset = _gdal.VectorTranslate(
                 str(temporary_output),
                 str(source_path),
                 options=options,
