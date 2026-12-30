@@ -637,7 +637,11 @@ def create_raster_footprint(
     layer_name: str = "raster_footprint",
     overwrite: bool = False,
 ) -> Path:
-    """Create a valid-data footprint excluding source NoData pixels."""
+    """Create a valid-data footprint excluding source NoData pixels.
+
+    The output records the absolute source path. Drivers that support named
+    layers use ``layer_name``. A Shapefile uses the output filename stem.
+    """
     input_raster = input_raster.absolute()
     output_vector = output_vector.absolute()
     _normalized_format, format_spec = resolve_vector_format(vector_format)
@@ -646,19 +650,29 @@ def create_raster_footprint(
     if driver is None:
         msg = f"The GDAL {driver_name} driver is unavailable."
         raise RuntimeError(msg)
-    if output_vector.exists():
-        if not overwrite:
-            msg = f"Output already exists: {output_vector}"
-            raise FileExistsError(msg)
-        driver.DeleteDataSource(str(output_vector))
-    output_vector.parent.mkdir(parents=True, exist_ok=True)
-    options = gdal.FootprintOptions(format=driver_name, layerName=layer_name, writeAbsolutePath=True)
+    if output_vector.exists() and not overwrite:
+        msg = f"Output already exists: {output_vector}"
+        raise FileExistsError(msg)
+
     with gdal.ExceptionMgr():
-        result = gdal.Footprint(str(output_vector), str(input_raster), options=options)
-        if result is None:
-            msg = f"GDAL could not create a footprint for {input_raster}"
+        # GDAL 3.10 looks for an existing layer when Footprint receives a layer name.
+        # Generate the default layer in memory and apply the name during export.
+        footprint = gdal.Footprint("", str(input_raster), format="Memory", writeAbsolutePath=True)
+        if footprint is None:
+            msg = f"GDAL could not compute a footprint for {input_raster}"
             raise RuntimeError(msg)
-        result = None
+        output_vector.parent.mkdir(parents=True, exist_ok=True)
+        # Another writer may have created the output during footprint computation.
+        if output_vector.exists():
+            if not overwrite:
+                msg = f"Output already exists: {output_vector}"
+                raise FileExistsError(msg)
+            driver.DeleteDataSource(str(output_vector))
+        result = gdal.VectorTranslate(str(output_vector), footprint, format=driver_name, layerName=layer_name)
+        if result is None:
+            msg = f"GDAL could not write the footprint for {input_raster} to {output_vector}"
+            raise RuntimeError(msg)
+        result.Close()
     logger.info(f"Created raster footprint: {output_vector}")
     return output_vector
 
