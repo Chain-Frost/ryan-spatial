@@ -1,6 +1,7 @@
 """Tests for ryan_spatial.functions.lidar_processing."""
 
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -10,7 +11,7 @@ from ryan_spatial.functions import lidar_processing as lp
 
 
 @pytest.fixture
-def mock_laspy_open():
+def mock_laspy_open() -> Iterator[MagicMock]:
     with patch("ryan_spatial.functions.lidar_processing.laspy.open") as mock_open:
         yield mock_open
 

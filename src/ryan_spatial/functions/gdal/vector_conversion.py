@@ -4,10 +4,68 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+from collections.abc import Iterator
+from contextlib import AbstractContextManager
+from importlib import import_module
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Literal, NamedTuple, Protocol, cast
 
-from osgeo import gdal  # type: ignore
+
+class _VectorFeature(Protocol):
+    def GetFieldAsString(self, index: int, /) -> str: ...  # noqa: N802
+
+
+class _VectorLayerDefinition(Protocol):
+    def GetFieldIndex(self, name: str, /) -> int: ...  # noqa: N802
+
+
+class _VectorLayer(Protocol):
+    def GetName(self) -> str: ...  # noqa: N802
+
+    def GetLayerDefn(self) -> _VectorLayerDefinition: ...  # noqa: N802
+
+    def __iter__(self) -> Iterator[_VectorFeature]: ...
+
+
+class _VectorDataset(Protocol):
+    def GetLayerCount(self) -> int: ...  # noqa: N802
+
+    def GetLayerByIndex(self, index: int, /) -> _VectorLayer | None: ...  # noqa: N802
+
+    def GetLayerByName(self, name: str, /) -> _VectorLayer | None: ...  # noqa: N802
+
+    def ExecuteSQL(self, statement: str, /) -> _VectorLayer | None: ...  # noqa: N802
+
+    def ReleaseResultSet(self, layer: _VectorLayer, /) -> None: ...  # noqa: N802
+
+    def FlushCache(self) -> object: ...  # noqa: N802
+
+
+class _GdalVectorApi(Protocol):
+    OF_VECTOR: int
+    OF_READONLY: int
+
+    def ExceptionMgr(self) -> AbstractContextManager[object]: ...  # noqa: N802
+
+    def GetDriverByName(self, name: str, /) -> object | None: ...  # noqa: N802
+
+    def OpenEx(self, path: str, flags: int, /) -> _VectorDataset | None: ...  # noqa: N802
+
+    def VectorTranslateOptions(  # noqa: N802
+        self,
+        *,
+        format: str,  # noqa: A002 - GDAL keyword parameter
+        layers: list[str] | None,
+        srcSRS: str | None,  # noqa: N803
+        dstSRS: str | None,  # noqa: N803
+        where: str | None,
+    ) -> object: ...
+
+    def VectorTranslate(self, output: str, source: str, /, *, options: object) -> _VectorDataset | None: ...  # noqa: N802
+
+
+# Type the SWIG bindings once at the boundary. These protocols retain GDAL's spellings.
+gdal = cast(_GdalVectorApi, import_module("osgeo.gdal"))
 
 VectorFormat = Literal["fgb", "geojson", "gpkg", "shp", "sqlite", "dxf", "kml"]
 
@@ -49,7 +107,7 @@ def require_vector_driver(vector_format: str) -> tuple[VectorFormat, VectorForma
     """Resolve a vector format and verify that its GDAL driver is available."""
     normalized, spec = resolve_vector_format(vector_format)
     with gdal.ExceptionMgr():
-        if gdal.GetDriverByName(spec.driver) is None:  # type: ignore
+        if gdal.GetDriverByName(spec.driver) is None:
             msg = f"The active GDAL installation does not provide the '{spec.driver}' driver"
             raise RuntimeError(msg)
     return normalized, spec
@@ -59,18 +117,18 @@ def get_vector_layer_names(source: str | Path) -> list[str]:
     """Return vector layer names in source order."""
     source_path = Path(source).absolute()
     with gdal.ExceptionMgr():
-        source_dataset = gdal.OpenEx(str(source_path), gdal.OF_VECTOR)  # type: ignore
+        source_dataset = gdal.OpenEx(str(source_path), gdal.OF_VECTOR)
         if source_dataset is None:
             msg = f"GDAL could not open vector dataset {source_path}"
             raise RuntimeError(msg)
         try:
             layer_names: list[str] = []
-            for index in range(int(source_dataset.GetLayerCount())):  # type: ignore
-                layer = source_dataset.GetLayerByIndex(index)  # type: ignore
+            for index in range(int(source_dataset.GetLayerCount())):
+                layer = source_dataset.GetLayerByIndex(index)
                 if layer is None:
                     msg = f"GDAL could not read layer index {index} from {source_path}"
                     raise RuntimeError(msg)
-                layer_names.append(str(layer.GetName()))  # type: ignore
+                layer_names.append(str(layer.GetName()))
             return layer_names
         finally:
             source_dataset = None
@@ -80,35 +138,35 @@ def get_unique_attribute_values(source: str | Path, layer_name: str, attribute_n
     """Return sorted, non-empty distinct text values from one vector field."""
     source_path = Path(source).absolute()
     with gdal.ExceptionMgr():
-        source_dataset = gdal.OpenEx(str(source_path), gdal.OF_VECTOR | gdal.OF_READONLY)  # type: ignore
+        source_dataset = gdal.OpenEx(str(source_path), gdal.OF_VECTOR | gdal.OF_READONLY)
         if source_dataset is None:
             msg = f"GDAL could not open vector dataset {source_path}"
             raise RuntimeError(msg)
-        result_layer: Any | None = None
+        result_layer: _VectorLayer | None = None
         try:
-            layer = source_dataset.GetLayerByName(layer_name)  # type: ignore
+            layer = source_dataset.GetLayerByName(layer_name)
             if layer is None:
                 msg = f"GDAL could not read layer '{layer_name}' from {source_path}"
                 raise RuntimeError(msg)
-            layer_definition = layer.GetLayerDefn()  # type: ignore
-            if layer_definition.GetFieldIndex(attribute_name) < 0:  # type: ignore
+            layer_definition = layer.GetLayerDefn()
+            if layer_definition.GetFieldIndex(attribute_name) < 0:
                 msg = f"Layer '{layer_name}' has no attribute named '{attribute_name}'"
                 raise ValueError(msg)
 
             quoted_attribute = attribute_name.replace('"', '""')
             quoted_layer = layer_name.replace('"', '""')
-            result_layer = source_dataset.ExecuteSQL(  # type: ignore
+            result_layer = source_dataset.ExecuteSQL(
                 f'SELECT DISTINCT "{quoted_attribute}" FROM "{quoted_layer}"'  # noqa: S608
             )
             if result_layer is None:
                 msg = f"GDAL could not query attribute '{attribute_name}' from layer '{layer_name}'"
                 raise RuntimeError(msg)
 
-            values = [str(feature.GetFieldAsString(0)) for feature in result_layer]  # type: ignore
+            values = [str(feature.GetFieldAsString(0)) for feature in result_layer]
             return sorted(value for value in values if value)
         finally:
             if result_layer is not None:
-                source_dataset.ReleaseResultSet(result_layer)  # type: ignore
+                source_dataset.ReleaseResultSet(result_layer)
             source_dataset = None
 
 
@@ -144,7 +202,7 @@ def translate_vector_dataset(
     published_files: list[Path] = []
 
     try:
-        options: Any = gdal.VectorTranslateOptions(  # type: ignore
+        options = gdal.VectorTranslateOptions(
             format=spec.driver,
             layers=[layer_name] if layer_name is not None else None,
             srcSRS=src_srs,
@@ -152,7 +210,7 @@ def translate_vector_dataset(
             where=where,
         )
         with gdal.ExceptionMgr():
-            output_dataset = gdal.VectorTranslate(  # type: ignore
+            output_dataset = gdal.VectorTranslate(
                 str(temporary_output),
                 str(source_path),
                 options=options,
@@ -160,7 +218,7 @@ def translate_vector_dataset(
             if output_dataset is None:
                 msg = "GDAL did not create an output dataset"
                 raise RuntimeError(msg)
-            output_dataset.FlushCache()  # type: ignore
+            output_dataset.FlushCache()
             output_dataset = None
 
         generated_files = [path for path in temporary_directory.iterdir() if path.is_file()]
