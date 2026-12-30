@@ -11,16 +11,18 @@ from rasterio.crs import CRS
 from rasterio.enums import Compression
 from shapely.geometry import shape
 
-pytest.importorskip("osgeo.gdal")
+gdal = pytest.importorskip("osgeo.gdal")
 
 from ryan_spatial.functions.gdal.raster_processing import (
     build_external_overviews,
     calculate_flood_extent,
+    create_raster_footprint,
     polygonize_flood_extent,
     read_masked_raster_band,
     read_raster_band,
     translate_to_geotiff,
 )
+from ryan_spatial.functions.gdal.vector_conversion import VectorFormat
 
 TRANSFORM = Affine(2.0, 0.0, 450000.0, 0.0, -3.0, 6500000.0)
 SOURCE_CRS = CRS.from_epsg(7850)
@@ -102,6 +104,69 @@ def test_flood_mask_and_polygon_respect_exact_threshold_and_native_validity(dept
     with pytest.raises(FileExistsError, match="Output already exists"):
         polygonize_flood_extent(mask, vector)
     assert [path.read_bytes() for path in (depth, mask, vector)] == originals
+
+
+@pytest.mark.parametrize(
+    ("vector_format", "layer_name", "expected_layer"),
+    [("gpkg", None, "raster_footprint"), ("gpkg", "valid_area", "valid_area"), ("shp", "valid_area", "boundary")],
+)
+def test_raster_footprint_preserves_nodata_geometry_and_source_metadata(
+    tmp_path: Path, vector_format: VectorFormat, layer_name: str | None, expected_layer: str
+) -> None:
+    source = tmp_path / "depth.tif"
+    with rasterio.open(
+        source,
+        "w",
+        driver="GTiff",
+        width=4,
+        height=4,
+        count=1,
+        dtype="int16",
+        nodata=-9999,
+        transform=TRANSFORM,
+        crs=SOURCE_CRS,
+    ) as dataset:
+        dataset.write(
+            np.array(
+                [[-9999, 1, 1, 1], [-9999, 1, -9999, 1], [-9999, 1, 1, 1], [-9999, -9999, -9999, -9999]],
+                dtype=np.int16,
+            ),
+            1,
+        )
+
+    output = tmp_path / f"boundary.{vector_format}"
+    if layer_name is None:
+        footprint = create_raster_footprint(source, output, vector_format=vector_format)
+    else:
+        footprint = create_raster_footprint(source, output, vector_format=vector_format, layer_name=layer_name)
+    assert footprint == output
+    assert fiona.listlayers(output) == [expected_layer]
+    with fiona.open(output, layer=expected_layer) as result:
+        assert result.crs.to_epsg() == SOURCE_CRS.to_epsg()
+        assert len(result) == 1
+        feature = next(iter(result))
+        assert feature.properties["location"] == str(source)
+        assert feature.geometry is not None
+        geometry = shape(feature.geometry)
+        assert geometry.bounds == (450002.0, 6499991.0, 450008.0, 6500000.0)
+        assert geometry.area == pytest.approx(48.0)
+
+
+def test_raster_footprint_protects_output_created_during_computation(
+    depth: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "boundary.gpkg"
+    compute_footprint = gdal.Footprint
+
+    def compute_then_create_output(*args: object, **kwargs: object) -> object:
+        footprint = compute_footprint(*args, **kwargs)
+        output.write_bytes(b"existing output")
+        return footprint
+
+    monkeypatch.setattr(gdal, "Footprint", compute_then_create_output)
+    with pytest.raises(FileExistsError, match="Output already exists"):
+        create_raster_footprint(depth, output)
+    assert output.read_bytes() == b"existing output"
 
 
 def test_geotiff_translation_and_external_overview_leave_source_untouched(depth: Path, tmp_path: Path) -> None:
