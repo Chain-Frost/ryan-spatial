@@ -117,9 +117,36 @@ def _bilinear_sample(
 
 
 def interpolate_short_nan_gaps(values: FloatArray, *, max_gap: int) -> FloatArray:
-    """Interpolate complete internal NaN runs no longer than ``max_gap``.
+    """Interpolate complete internal NaN runs up to a specified length.
 
-    Leading, trailing, and over-limit gaps remain entirely unchanged.
+    Parameters
+    ----------
+    values : array_like
+        One-dimensional profile in sample order. Sample indices are
+        treated as equally spaced.
+    max_gap : int
+        Maximum number of consecutive NaN samples to fill. Zero disables
+        filling.
+
+    Returns
+    -------
+    numpy.ndarray
+        Float64 copy in the original units. Each eligible gap is filled
+        linearly between its adjacent samples. Leading, trailing and
+        over-limit gaps remain NaN.
+
+    Raises
+    ------
+    ValueError
+        If max_gap is negative.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from ryan_spatial.functions.gdal.profiling import interpolate_short_nan_gaps
+    >>> values = np.array([np.nan, 2.0, np.nan, 4.0])
+    >>> interpolate_short_nan_gaps(values, max_gap=1).tolist()
+    [nan, 2.0, 3.0, 4.0]
     """
     if max_gap < 0:
         msg = f"max_gap must be non-negative, received {max_gap}."
@@ -157,25 +184,64 @@ def sample_raster_along_line(
     *,
     method: SamplingMethod = "bilinear_masked",
 ) -> tuple[FloatArray, FloatArray]:
-    """Sample raster values at evenly spaced stations along a line.
+    """Sample the first raster band at evenly spaced stations along a line.
 
-    Stations include both endpoints and never exceed the requested spacing.
-    Bilinear coordinates are aligned to raster cell centres.
+    Parameters
+    ----------
+    line : shapely.geometry.LineString
+        Nonempty, positive-length geometry already expressed in the raster
+        CRS. Distances are planar, measured in its coordinate units.
+    raster_path : str or pathlib.Path
+        Rasterio-readable raster. Band 1 is read with its mask, and declared
+        NoData and nonfinite values are treated as missing.
+    spacing : float or None, optional
+        Finite positive upper bound on station spacing in raster CRS units.
+        The default is half the smaller raster cell dimension.
+    method : {"bilinear_masked", "bilinear", "bilinear_valid", "nearest"}, optional
+        Bilinear methods interpolate between cell centres. The default
+        requires a valid containing cell and renormalises weights over
+        valid neighbours. ``bilinear`` propagates missing neighbours with
+        weights above machine epsilon. ``bilinear_valid`` renormalises over
+        valid neighbours without requiring a valid containing cell.
+        ``nearest`` returns the containing cell's value.
 
-    Args:
-        line: Non-empty LineString geometry to sample.
-        raster_path: Raster containing the values to sample.
-        spacing: Maximum station spacing in line/raster CRS units. When omitted,
-            half the smallest raster cell dimension is used.
-        method: ``bilinear_masked`` requires the containing cell to be valid
-            and renormalises valid neighbours. ``bilinear`` propagates any
-            positively weighted NoData neighbour, ``bilinear_valid``
-            renormalises neighbours without a containing-cell mask, and
-            ``nearest`` returns the containing raster cell.
+    Returns
+    -------
+    distances : numpy.ndarray
+        One-dimensional float64 stations, from zero through the full line
+        length, including both endpoints.
+    values : numpy.ndarray
+        One-dimensional float64 values in station order. Values use stored
+        band units and omit scale and offset conversion. NaN marks stations
+        for which the selected method cannot obtain a valid value.
 
-    Raises:
-        ValueError: If the geometry, spacing, or method is invalid.
-        RasterSamplingError: If the raster cannot be opened or sampled.
+    Raises
+    ------
+    ValueError
+        If the geometry, spacing or method is invalid.
+    RasterSamplingError
+        If reading or sampling the raster fails.
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> import numpy as np
+    >>> import rasterio
+    >>> from rasterio.transform import from_origin
+    >>> from shapely.geometry import LineString
+    >>> from ryan_spatial.functions.gdal.profiling import sample_raster_along_line
+    >>> with TemporaryDirectory() as folder:
+    ...     path = Path(folder) / "profile.tif"
+    ...     with rasterio.open(
+    ...         path, "w", driver="GTiff", width=2, height=1, count=1,
+    ...         dtype="float32", transform=from_origin(0, 1, 1, 1),
+    ...     ) as raster:
+    ...         raster.write(np.array([[2.0, 4.0]], dtype=np.float32), 1)
+    ...     line = LineString([(0.5, 0.5), (1.5, 0.5)])
+    ...     distances, values = sample_raster_along_line(line, path, spacing=0.5)
+    >>> distances.tolist(), values.tolist()
+    ([0.0, 0.5, 1.0], [2.0, 3.0, 4.0])
     """
     if line.is_empty or line.length <= 0.0:
         msg = "The profile line must be non-empty and have positive length."
