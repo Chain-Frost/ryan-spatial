@@ -6,7 +6,7 @@ import numpy as np
 import numpy.typing as npt
 
 
-def _valid_float64_values(
+def valid_float64_values(
     source: npt.NDArray[np.generic],
     sentinels: Sequence[int | float],
     *,

@@ -16,7 +16,7 @@ from loguru import logger
 from rasterio.enums import MaskFlags
 from ryan_core.functions.engineering_units import convert_value
 
-from .._raster_values import _valid_float64_values
+from .._raster_values import valid_float64_values
 from .physical_band import PhysicalBandMetadata, validate_unscaled_band
 
 
@@ -69,7 +69,7 @@ def _valid_blocks(source: _RasterDataset, nodata_value: int | float | None) -> I
     read_mask = MaskFlags.all_valid not in flags and flags != {MaskFlags.nodata}
     for _, window in source.block_windows(1):
         independent_mask = source.read_masks(1, window=window) != 0 if read_mask else None
-        _, elevations = _valid_float64_values(
+        _, elevations = valid_float64_values(
             source.read(1, window=window),
             sentinels,
             metadata_nodata=nodata_value is None,

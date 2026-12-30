@@ -19,7 +19,7 @@ from loguru import logger
 from ryan_core.functions.loguru_helpers import LogQueue, finish_worker_pool, worker_initializer
 from tqdm import tqdm
 
-from ._raster_values import _valid_float64_values
+from ._raster_values import valid_float64_values
 
 NodataValue: TypeAlias = int | float
 NodataValues: TypeAlias = NodataValue | Sequence[NodataValue] | None
@@ -115,7 +115,7 @@ def read_geotiff(filename: str | Path, nodata_values: NodataValues = None) -> pd
             else:
                 normalized_nodata_values = nodata_values if isinstance(nodata_values, Sequence) else [nodata_values]
 
-            valid, elevations = _valid_float64_values(
+            valid, elevations = valid_float64_values(
                 source_band, normalized_nodata_values, metadata_nodata=nodata_values is None
             )
             row, col = np.nonzero(valid)
