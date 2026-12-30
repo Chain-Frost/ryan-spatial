@@ -45,7 +45,18 @@ class RasterProfile(TypedDict):
 
 @dataclass(frozen=True, slots=True)
 class TerrainMosaic:
-    """Hydrological DEM, per-pixel source index, and analysis resolution."""
+    """Describe the two aligned products of terrain composition.
+
+    Attributes
+    ----------
+    dem : pathlib.Path
+        Float32 GeoTIFF of the selected elevations.
+    source_index : pathlib.Path
+        UInt16 GeoTIFF of the one-based input layer ranks. Zero indicates
+        missing terrain.
+    resolution_m : float
+        Square analysis pixel size in metres.
+    """
 
     dem: Path
     source_index: Path
@@ -54,14 +65,46 @@ class TerrainMosaic:
 
 @dataclass(frozen=True, slots=True)
 class TerrainLayer:
-    """One priority-ordered terrain raster and optional polygon clip."""
+    """Identify a terrain raster and an optional coverage clip.
+
+    Attributes
+    ----------
+    raster : pathlib.Path
+        Single-band terrain raster.
+    clip : pathlib.Path or None
+        Polygon or multipolygon vector dataset with a declared CRS.
+        None uses the raster's full valid coverage.
+    """
 
     raster: Path
     clip: Path | None = None
 
 
 def require_horizontal_crs(crs: CRS) -> None:
-    """Refuse ambiguous vertical coordinates rather than transform DEM values."""
+    """Require a two-dimensional horizontal CRS for terrain reprojection.
+
+    Parameters
+    ----------
+    crs : rasterio.crs.CRS
+        CRS of a terrain raster or a proposed analysis grid.
+
+    Raises
+    ------
+    ValueError
+        The CRS is compound, has other than two axes, or is neither
+        geographic nor projected.
+
+    Notes
+    -----
+    This check screens the coordinate axes. Terrain composition assumes
+    the source elevations already use a common vertical datum and units.
+
+    Examples
+    --------
+    A geographic CRS can describe a source raster.
+
+    >>> require_horizontal_crs(CRS.from_epsg(4326))
+    """
     parsed = pyproj.CRS.from_wkt(crs.to_wkt())
     if parsed.is_compound or len(parsed.axis_info) != 2 or not (parsed.is_geographic or parsed.is_projected):
         msg = "Terrain reprojection requires an unambiguous two-dimensional horizontal CRS"
@@ -78,11 +121,55 @@ def compose_terrain(
     assume_missing_crs: CRS | None = None,
     bounds: tuple[float, float, float, float] | None = None,
 ) -> TerrainMosaic:
-    """Build a priority mosaic from multiple resolutions and coordinate systems.
+    """Build a priority mosaic from terrain rasters without polygon clips.
 
-    Inputs are high-to-low priority. The first non-NoData source wins.
-    WarpedVRT delegates on-the-fly raster reprojection to GDAL. An explicit
-    alpha band is critical for sources with no declared NoData value.
+    Parameters
+    ----------
+    terrain_sources : sequence of pathlib.Path
+        Nonempty list of unique single-band terrain rasters in descending
+        priority. The first source with finite data and positive warped
+        alpha at an output cell supplies its elevation.
+    target_crs : rasterio.crs.CRS
+        Two-dimensional projected CRS with metre-based axes.
+    directory : pathlib.Path
+        Directory for ``analysis_dem.tif`` and ``terrain_source_index.tif``.
+    resolution_m : float or None, optional
+        Finite positive square pixel size in metres. With None, use the
+        larger pixel dimension of the first source in the target CRS.
+    max_cells : int, optional
+        Maximum total number of pixels on the snapped output grid.
+    assume_missing_crs : rasterio.crs.CRS or None, optional
+        Horizontal CRS to assign when an input lacks CRS metadata.
+    bounds : tuple of float or None, optional
+        Requested (west, south, east, north) bounds in metres in the
+        target CRS. None uses the union of the transformed raster bounds.
+        The requested extent is snapped outward to multiples of the pixel size.
+
+    Returns
+    -------
+    TerrainMosaic
+        Paths to the aligned elevation and source-index GeoTIFFs and their
+        square pixel size in metres.
+
+    Raises
+    ------
+    FileNotFoundError
+        An input DEM is missing.
+    FileExistsError
+        Either output GeoTIFF already exists.
+    ValueError
+        Sources are empty or repeated, or source metadata, target grid,
+        bounds, resolution or output dimensions are invalid.
+
+    See Also
+    --------
+    compose_terrain_layers : Mosaic layers that can include polygon clips.
+
+    Notes
+    -----
+    GDAL bilinearly resamples each source onto the target grid. Elevations
+    must already have compatible units and vertical datums. The warp
+    applies no vertical shift or vertical unit conversion.
     """
     layers = tuple(TerrainLayer(Path(item).absolute()) for item in terrain_sources)
     paths = tuple(item.raster for item in layers)
@@ -110,7 +197,91 @@ def compose_terrain_layers(  # noqa: C901 - staged raster composition is intenti
     assume_missing_crs: CRS | None = None,
     bounds: tuple[float, float, float, float] | None = None,
 ) -> TerrainMosaic:
-    """Build a high-to-low priority mosaic, including optional clip polygons."""
+    """Build a priority mosaic with optional polygon clips per layer.
+
+    Parameters
+    ----------
+    terrain_layers : sequence of TerrainLayer
+        One to 65,535 layers in descending priority. Each layer supplies
+        an unrotated single-band raster and may specify a polygon clip.
+        Repeated rasters retain distinct ranks.
+    target_crs : rasterio.crs.CRS
+        Two-dimensional projected CRS with metre-based axes.
+    directory : pathlib.Path
+        Directory for ``analysis_dem.tif`` and ``terrain_source_index.tif``.
+        Missing directories are created. Existing outputs cause an error.
+    resolution_m : float or None, optional
+        Finite positive square pixel size in metres. With None, use the
+        larger pixel dimension of the first source, which must already
+        use the target CRS.
+    max_cells : int, optional
+        Positive limit on the total number of output cells. Each output
+        dimension must be at least three pixels.
+    assume_missing_crs : rasterio.crs.CRS or None, optional
+        Horizontal CRS to assign to rasters without CRS metadata.
+        Polygon clips must declare their own CRS.
+    bounds : tuple of float or None, optional
+        Finite (west, south, east, north) bounds in metres in the target
+        CRS, with positive width and height. None uses the union of the
+        transformed raster extents before applying clips. The extent
+        is snapped outward to multiples of the output pixel size.
+
+    Returns
+    -------
+    TerrainMosaic
+        Paths to the Float32 DEM and aligned UInt16 source-index GeoTIFF,
+        together with the pixel size in metres. Index values are one-based
+        layer ranks and zero for uncovered cells, which hold DEM NoData.
+
+    Raises
+    ------
+    FileNotFoundError
+        A raster or clip file is absent.
+    FileExistsError
+        Either output GeoTIFF already exists.
+    ValueError
+        A layer, CRS, clip geometry, extent, resolution or output dimension
+        violates the grid or source requirements.
+
+    Notes
+    -----
+    GDAL bilinearly resamples each raster onto the target grid and provides
+    an alpha band identifying source coverage, including rasters without a
+    declared NoData value. The first layer with positive alpha, finite
+    elevation and coverage inside its optional rasterized clip wins.
+    Clips are transformed to the target CRS and rasterized using the
+    pixel-centre rule. Layer priority controls selection after resampling
+    and clipping. Elevations must already use compatible vertical datums
+    and units. Warp options disable vertical shifts and unit conversion.
+
+    Examples
+    --------
+    A valid cell uses the first layer. Its NoData hole uses the second.
+
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as directory:
+    ...     root = Path(directory)
+    ...     crs = CRS.from_epsg(28350)
+    ...     high = np.full((3, 3), 11, dtype="float32")
+    ...     high[1, 1] = -9999
+    ...     low = np.full((3, 3), 7, dtype="float32")
+    ...     layers = [TerrainLayer(root / name) for name in ("high.tif", "low.tif")]
+    ...     for layer, data in zip(layers, (high, low), strict=True):
+    ...         with rasterio.open(
+    ...             layer.raster, "w", driver="GTiff", width=3, height=3,
+    ...             count=1, dtype="float32", crs=crs,
+    ...             transform=from_origin(100, 200, 1, 1), nodata=-9999,
+    ...         ) as destination:
+    ...             destination.write(data, 1)
+    ...     mosaic = compose_terrain_layers(layers, target_crs=crs, directory=root)
+    ...     with rasterio.open(mosaic.dem) as dem, rasterio.open(mosaic.source_index) as index:
+    ...         elevations = dem.read(1)
+    ...         ranks = index.read(1)
+    ...     print(float(elevations[0, 0]), int(ranks[0, 0]))
+    ...     print(float(elevations[1, 1]), int(ranks[1, 1]))
+    11.0 1
+    7.0 2
+    """
     layers = tuple(
         TerrainLayer(item.raster.absolute(), item.clip.absolute() if item.clip else None) for item in terrain_layers
     )

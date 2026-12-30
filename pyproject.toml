@@ -49,4 +49,6 @@ modules = [
   "ryan_spatial.functions.gdal.stage_storage",
   "ryan_spatial.functions.geometry.raster_coordinates",
   "ryan_spatial.functions.terrain_processing",
+  "ryan_spatial.functions.gdal.raster_grid",
+  "ryan_spatial.functions.gdal.terrain_mosaic",
 ]
