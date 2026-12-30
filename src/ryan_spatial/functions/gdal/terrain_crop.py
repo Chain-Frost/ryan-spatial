@@ -54,6 +54,7 @@ class AnalysisBounds:
     ymax: float
 
     def validate(self) -> None:
+        """Require finite coordinates and strictly increasing limits on each axis."""
         values = (self.xmin, self.ymin, self.xmax, self.ymax)
         if not all(math.isfinite(value) for value in values):
             message = f"BOUNDS must contain finite numbers, received {values!r}"
@@ -100,6 +101,7 @@ class PlanningGrid:
 
     @property
     def shape(self) -> tuple[int, int]:
+        """Return the planning array shape as (rows, columns)."""
         return self.height, self.width
 
 
@@ -321,7 +323,54 @@ def allocate_retained_coverage(
     buffer_cells: int,
     replacements: Sequence[np.ndarray[Any, np.dtype[np.bool_]]] | None = None,
 ) -> list[tuple[np.ndarray[Any, np.dtype[np.bool_]], int]]:
-    """Remove lower-priority data only under conservatively certified coverage."""
+    """Allocate retained coverage in terrain read order.
+
+    Parameters
+    ----------
+    coverages : sequence of ndarray of bool
+        Valid coverage masks on one two-dimensional planning grid, ordered
+        from lowest to highest priority. True marks active coverage.
+    buffer_cells : int
+        Radius in planning cells for circular dilation of each layer's
+        responsibility mask. Values at or below zero disable dilation.
+    replacements : sequence of ndarray of bool, optional
+        One same-grid mask per layer. A true cell certifies that the layer
+        can replace earlier terrain throughout that cell. If omitted,
+        each coverage mask is treated as its own replacement mask.
+
+    Returns
+    -------
+    list of tuple of (ndarray of bool, int)
+        The retained mask and unbuffered responsibility cell count for
+        each layer, in input order. An empty input returns an empty list.
+
+    Raises
+    ------
+    ValueError
+        The mask shapes differ, or the number of replacement masks
+        differs from the number of coverage masks when coverage is supplied.
+
+    Notes
+    -----
+    A layer is responsible for its active cells without certification from
+    any later layer. Dilation can retain extra cells near a seam, within
+    the layer's active coverage.
+
+    Examples
+    --------
+    A later layer has some valid data in the middle cell and completely
+    covers the rightmost cell. The earlier layer keeps the middle cell
+    as fallback.
+
+    >>> import numpy as np
+    >>> from ryan_spatial.functions.gdal.terrain_crop import allocate_retained_coverage
+    >>> base = np.array([[True, True, True]])
+    >>> later = np.array([[False, True, True]])
+    >>> certified = np.array([[False, False, True]])
+    >>> (retained, count), _ = allocate_retained_coverage([base, later], 0, [base, certified])
+    >>> retained.tolist(), count
+    ([[True, True, False]], 2)
+    """
     if not coverages:
         return []
     shape = coverages[0].shape
@@ -359,7 +408,60 @@ def build_plan(
     *,
     max_cells: int | None = None,
 ) -> tuple[PlanningGrid, list[PlannedLayer]]:
-    """Inspect source coverage and calculate buffered retained areas."""
+    """Inspect native terrain coverage and plan cropped rasters.
+
+    Parameters
+    ----------
+    layers : sequence of TerrainLayer
+        At least one source, in terrain read order with later layers
+        taking precedence. Sources must be single-band, north-up
+        rectilinear rasters in ``crs`` with declared NoData. Optional
+        polygon clips must have a CRS and usable geometry.
+    output_directory : Path
+        Directory used to construct absolute output paths. Planning
+        neither creates the directory nor writes rasters.
+    bounds : AnalysisBounds
+        Finite west, south, east and north limits in the supplied CRS,
+        with positive width and height.
+    crs : str
+        CRS accepted by Rasterio, projected with metre units.
+    planning_resolution : float
+        Positive, finite planning cell width and height in metres.
+    seam_buffer : float
+        Finite, non-negative seam buffer in metres. Rounded up to a
+        whole number of planning cells.
+    max_cells : int, optional
+        Positive cap on the total number of planning cells, checked
+        before opening sources. None leaves the total uncapped.
+
+    Returns
+    -------
+    grid : PlanningGrid
+        Common coverage grid anchored at the northwest bound. Its width
+        and height are rounded up to whole cells.
+    plan : list of PlannedLayer
+        One item per input layer, in the same order, with its proposed
+        GeoTIFF path and active, responsible and retained planning cell
+        counts. A layer with zero retained cells is marked omitted.
+
+    Raises
+    ------
+    FileNotFoundError
+        A declared source raster or clip is missing.
+    ValueError
+        The bounds, grid size, resolution or buffer is invalid, no layers
+        are supplied, the CRS has incompatible units, a raster violates
+        the source requirements, a clip is invalid or has no usable
+        geometry, or a source validity window is too large to inspect.
+
+    Notes
+    -----
+    Active coverage requires some finite valid source data and includes
+    cells touched by the analysis bounds and optional clip. Replacing
+    earlier terrain requires all intersecting native pixels to be valid
+    and the whole planning cell to be inside the bounds and any clip.
+    The planning CRS and resolution govern coverage decisions only.
+    """
     if not math.isfinite(seam_buffer) or seam_buffer < 0:
         message = f"SEAM_BUFFER_METRES must be non-negative, received {seam_buffer!r}"
         raise ValueError(message)
@@ -529,8 +631,40 @@ def write_layer(
 ) -> None:
     """Write a non-overwriting native-grid copy of the retained terrain.
 
-    The initialiser opts into overlap-based retention at native pixel edges.
-    The standalone bounds-based crop retains its existing centre-based policy.
+    Parameters
+    ----------
+    planned : PlannedLayer
+        Non-omitted item from ``build_plan``, with its retained mask and
+        destination GeoTIFF path.
+    grid : PlanningGrid
+        The grid used to allocate the retained mask.
+    bounds : AnalysisBounds
+        The original analysis limits in the planning CRS, in metres.
+    output_profile : {"tuflow", "efficient"}, optional
+        GeoTIFF storage profile. The default uses DEFLATE. The efficient
+        profile uses ZSTD and requires a compatible reader.
+    conservative_native : bool, optional
+        Retain native cells intersecting the planning mask and touching
+        the bounds, then verify the output against the source. The default
+        instead uses nearest-neighbour mask sampling and centre-based
+        inclusion in the bounds.
+
+    Raises
+    ------
+    FileExistsError
+        The destination path already exists.
+    ValueError
+        The retained mask is empty, the crop does not intersect the
+        source, the profile is unknown, a native retention window is
+        too large, or native read-back verification fails.
+
+    Notes
+    -----
+    The function creates the destination directory if necessary. The
+    GeoTIFF keeps the source pixel grid, CRS and data type and fills
+    excluded or invalid cells with the source NoData value. The polygon
+    clip affects planning coverage and is not reapplied to native pixels.
+    A failed write or verification removes the incomplete output file.
     """
     retained_bounds = _retained_bounds(planned.retained_mask, grid)
     requested = (bounds.xmin, bounds.ymin, bounds.xmax, bounds.ymax)
@@ -607,7 +741,7 @@ def write_layer(
 
 
 def _qa_properties(planned: PlannedLayer | None, area_m2: float, method: str) -> dict[str, Any]:
-    """Common attributes preserve source identity and TGC precedence in QGIS."""
+    """Preserve source identity and TGC precedence in QGIS attributes."""
     return {
         "layer_order": planned.layer.order if planned is not None else 0,
         "tgc_line": planned.layer.line_number if planned is not None else 0,
@@ -665,14 +799,55 @@ def write_coverage_qa(
     certify_native: bool = False,
     relative_to: Path | None = None,
 ) -> dict[str, Any]:
-    """Publish an auditable QGIS GPKG of source and final coverage at planning resolution.
+    """Write a GeoPackage and report source and final terrain coverage.
 
-    Source footprints are full rectangular raster bounds. All other per-layer
-    polygonised coverage uses valid-data masks after any supplied TGC polygon
-    clip, restricted to the requested bounding box. This is not native-cell
-    coverage verification and must not replace TUFLOW equivalence testing.
-    Optional native certification separately requires full source-pixel coverage
-    of each planning cell by at least one final source, not just any valid pixel.
+    Parameters
+    ----------
+    output_directory : Path
+        Existing directory for ``terrain_coverage_qa.gpkg``.
+    grid : PlanningGrid
+        The metre-based planning grid used to allocate coverage.
+    bounds : AnalysisBounds
+        The original analysis limits in the planning CRS, in metres.
+    plan : sequence of PlannedLayer
+        Plan entries in original terrain read order. Cropped rasters
+        for non-omitted entries must already be written.
+    certify_native : bool, optional
+        Also check full native validity across each planning cell and
+        whether removals are covered by later-priority terrain.
+    relative_to : Path, optional
+        Base for the reported GeoPackage and cropped raster paths.
+        The GeoPackage and all planned output paths must be under
+        this base when supplied.
+
+    Returns
+    -------
+    dict
+        GeoPackage path (``gpkg``), planning resolution (``planning_resolution_m``)
+        and method identifier (``method``). Counts include originally uncovered
+        required cells (``original_uncovered_planning_cells``), required cells
+        still uncovered (``final_uncovered_planning_cells``) and valid original
+        cells missing from the final union (``lost_original_planning_cells``).
+        Native certification adds required cells without full coverage
+        (``uncertified_native_planning_cells``) and the sum of per-source removals
+        lacking certified later coverage (``unpreserved_priority_source_cells``).
+
+    Raises
+    ------
+    FileExistsError
+        The GeoPackage already exists.
+    ValueError
+        A path is outside ``relative_to``, or a source or written raster
+        violates the coverage planning requirements.
+
+    Notes
+    -----
+    The GeoPackage records source identity and terrain precedence.
+    Source footprints include the full raster bounds. Other per-layer
+    polygons are based on valid-data planning masks restricted by the
+    analysis bounds and any polygon clip. Polygon areas are reported
+    in square metres. Use these planning diagnostics alongside native
+    read-back checks and TUFLOW equivalence testing.
     """
     path = output_directory / "terrain_coverage_qa.gpkg"
     if path.exists():
