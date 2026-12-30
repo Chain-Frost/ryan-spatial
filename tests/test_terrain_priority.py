@@ -2,6 +2,7 @@
 
 import hashlib
 from pathlib import Path
+from typing import TypedDict
 
 import numpy as np
 import pytest
@@ -13,6 +14,10 @@ from rasterio.warp import transform_bounds
 
 from ryan_spatial.functions.gdal.terrain_crop import allocate_retained_coverage
 from ryan_spatial.functions.gdal.terrain_mosaic import compose_terrain, require_horizontal_crs
+
+
+class _ResolutionOverride(TypedDict, total=False):
+    resolution_m: float
 
 
 def _write(path: Path, values: NDArray[np.float64], crs: CRS, transform: Affine) -> None:
@@ -157,7 +162,7 @@ def test_bilinear_mosaic_preserves_plane_on_snapped_grid(
     # z = 3(x - 100) + 2(y - 200), with 22 m at the first centre.
     plane = 22.0 + 6.0 * np.arange(5)[None, :] - 4.0 * np.arange(5)[:, None]
     _write(src, plane, crs, transform)
-    resolution_options = {} if resolution is None else {"resolution_m": resolution}
+    resolution_options: _ResolutionOverride = {} if resolution is None else {"resolution_m": resolution}
     mosaic = compose_terrain(
         [src],
         target_crs=crs,
