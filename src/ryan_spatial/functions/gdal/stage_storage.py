@@ -16,6 +16,7 @@ from loguru import logger
 from rasterio.enums import MaskFlags
 from ryan_core.functions.engineering_units import convert_value
 
+from .._raster_values import _valid_float64_values
 from .physical_band import PhysicalBandMetadata, validate_unscaled_band
 
 
@@ -59,21 +60,23 @@ def _open_raster(path: Path) -> _RasterDataset:
     )
 
 
-def _valid_blocks(source: _RasterDataset, nodata_value: float | None) -> Iterator[npt.NDArray[np.float64]]:
+def _valid_blocks(source: _RasterDataset, nodata_value: int | float | None) -> Iterator[npt.NDArray[np.float64]]:
     """Yield finite terrain cells, applying independent masks as well as the numeric sentinel."""
     effective_nodata = source.nodata if nodata_value is None else nodata_value
+    sentinels = [] if effective_nodata is None else [effective_nodata]
     flags = set(source.mask_flag_enums[0])
     # A mask generated from metadata alone would reapply a sentinel the caller replaced.
     read_mask = MaskFlags.all_valid not in flags and flags != {MaskFlags.nodata}
     for _, window in source.block_windows(1):
-        values = np.asarray(source.read(1, window=window), dtype=np.float64)
-        valid = np.isfinite(values)
-        if effective_nodata is not None and np.isfinite(effective_nodata):
-            valid &= values != float(effective_nodata)
-        if read_mask:
-            valid &= source.read_masks(1, window=window) != 0
-        if valid.any():
-            yield values[valid]
+        independent_mask = source.read_masks(1, window=window) != 0 if read_mask else None
+        _, elevations = _valid_float64_values(
+            source.read(1, window=window),
+            sentinels,
+            metadata_nodata=nodata_value is None,
+            independent_mask=independent_mask,
+        )
+        if elevations.size:
+            yield elevations
 
 
 def _validate_volume_crs(source: _RasterDataset, path: Path) -> None:
@@ -93,7 +96,7 @@ def _validate_volume_crs(source: _RasterDataset, path: Path) -> None:
         raise ValueError(msg)
 
 
-def find_elevation_bounds(dem_path: Path, nodata_value: float | None = None) -> tuple[float, float]:
+def find_elevation_bounds(dem_path: Path, nodata_value: int | float | None = None) -> tuple[float, float]:
     """Scan finite elevation bounds from one unpacked DEM band.
 
     Parameters
@@ -101,9 +104,11 @@ def find_elevation_bounds(dem_path: Path, nodata_value: float | None = None) -> 
     dem_path : pathlib.Path
         Single-band terrain with elevations in metres. Untagged values
         are assumed to be metres. Bounds do not require a projected CRS.
-    nodata_value : float, optional
+    nodata_value : int or float, optional
         Override the dataset sentinel. Independent masks and nonfinite
-        sample exclusions still apply.
+        sample exclusions still apply. Use an explicit integer for
+        integer-band NoData metadata with magnitude at least 2**53 if
+        Rasterio exposes it as a float.
 
     Returns
     -------
@@ -115,7 +120,9 @@ def find_elevation_bounds(dem_path: Path, nodata_value: float | None = None) -> 
     FileNotFoundError
         The DEM file is absent.
     ValueError
-        Incompatible band count, unit or packing, or no valid samples.
+        Incompatible band count, unit or packing, ambiguous integer NoData
+        metadata, an elevation that cannot be represented exactly as
+        float64, or no valid samples.
     """
     if not dem_path.is_file():
         msg = f"DEM does not exist: {dem_path}"
@@ -137,7 +144,7 @@ def find_elevation_bounds(dem_path: Path, nodata_value: float | None = None) -> 
 
 
 def compute_stage_storage(
-    dem_path: Path, levels: Sequence[float], nodata_value: float | None = None, *, level_unit: str = "m"
+    dem_path: Path, levels: Sequence[float], nodata_value: int | float | None = None, *, level_unit: str = "m"
 ) -> dict[float, float]:
     """Compute experimental cumulative storage for horizontal water surfaces.
 
@@ -148,9 +155,11 @@ def compute_stage_storage(
         must be metres. An untagged vertical unit is assumed to be metres.
     levels : sequence of float
         Nonempty, strictly increasing finite stages on the DEM vertical datum.
-    nodata_value : float, optional
+    nodata_value : int or float, optional
         Replace the numeric sentinel from the DEM. Independent masks are
-        honoured and nonfinite cells are always excluded.
+        honoured and nonfinite cells are always excluded. Use an explicit
+        integer for integer-band NoData metadata with magnitude at least
+        2**53 if Rasterio exposes it as a float.
     level_unit : str, optional
         Length unit of the supplied stages. Conversion to metres does not
         transform vertical datums.
@@ -167,7 +176,8 @@ def compute_stage_storage(
         The DEM file is absent.
     ValueError
         Invalid stages, units, projection, cell area or band metadata,
-        or there are no usable cells.
+        ambiguous integer NoData metadata, an elevation that cannot be
+        represented exactly as float64, or no usable cells.
 
     Notes
     -----

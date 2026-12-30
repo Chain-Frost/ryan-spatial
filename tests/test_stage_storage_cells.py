@@ -9,8 +9,10 @@ import numpy.typing as npt
 import pytest
 import rasterio
 from affine import Affine
+from loguru import logger
 
 from ryan_spatial.functions.gdal.stage_storage import compute_stage_storage, find_elevation_bounds
+from ryan_spatial.functions.terrain_processing import read_geotiff
 
 
 class _RasterWriter(Protocol):
@@ -19,7 +21,7 @@ class _RasterWriter(Protocol):
 
     def set_band_unit(self, index: int, unit: str) -> None: ...
 
-    def write(self, data: npt.NDArray[np.float32], indexes: int) -> None: ...
+    def write(self, data: npt.NDArray[np.float32 | np.int64 | np.uint64], indexes: int) -> None: ...
 
     def write_mask(self, mask: npt.NDArray[np.uint8]) -> None: ...
 
@@ -28,13 +30,14 @@ class _RasterWriter(Protocol):
 
 def _write_dem(
     dem_path: Path,
-    data: npt.NDArray[np.float32],
+    data: npt.NDArray[np.float32 | np.int64 | np.uint64],
     crs: str | None = "EPSG:32750",
     *,
     mask: npt.NDArray[np.uint8] | None = None,
     unit: str | None = None,
     scale: float = 1,
     offset: float = 0,
+    nodata: int | float | None = -9999.0,
 ) -> None:
     destination = cast(
         "_RasterWriter",
@@ -48,7 +51,7 @@ def _write_dem(
             dtype=data.dtype,
             crs=crs,
             transform=Affine(1.0, 0, 0.0, 0, -1.0, 10.0),
-            nodata=-9999.0,
+            nodata=nodata,
         ),
     )
     try:
@@ -163,3 +166,85 @@ def test_compute_stage_storage_rejects_crs_that_cannot_produce_cubic_metres(
 
     with pytest.raises(ValueError, match=message):
         compute_stage_storage(dem_path, levels=[1.0, 2.0])
+
+
+@pytest.mark.parametrize(
+    ("dtype", "large"),
+    [(np.int64, -(2**53)), (np.uint64, 2**53)],
+)
+def test_raster_readers_match_integer_sentinels_before_float64_conversion(
+    tmp_path: Path, dtype: type[np.int64] | type[np.uint64], large: int
+) -> None:
+    dem_path = tmp_path / "integer.tif"
+    sentinel = large - 1 if large < 0 else large + 1
+    _write_dem(dem_path, np.array([[large, sentinel, 42]], dtype=dtype), nodata=42)
+
+    terrain = read_geotiff(dem_path, [sentinel, -9999, 0.5])
+    assert terrain["X"].tolist() == [0.5, 2.5]
+    assert terrain["Y"].tolist() == [9.5, 9.5]
+    assert terrain["Z"].tolist() == [float(large), 42.0]
+    assert terrain["Z"].dtype == np.dtype(np.float64)
+    assert find_elevation_bounds(dem_path, sentinel) == (min(42.0, float(large)), max(42.0, float(large)))
+    stage = max(float(large), 42.0)
+    expected_storage = stage - min(float(large), 42.0)
+    assert compute_stage_storage(dem_path, [stage], sentinel) == {stage: expected_storage}
+
+
+@pytest.mark.parametrize(
+    ("dtype", "large"),
+    [(np.int64, 2**63 - 1), (np.uint64, 2**64 - 1)],
+)
+def test_raster_readers_reject_retained_inexact_integers(
+    tmp_path: Path, dtype: type[np.int64] | type[np.uint64], large: int
+) -> None:
+    dem_path = tmp_path / "out-of-precision.tif"
+    _write_dem(dem_path, np.array([[large, 42]], dtype=dtype), nodata=None)
+
+    messages: list[str] = []
+    handler = logger.add(messages.append, format="{message}", level="ERROR")
+    try:
+        assert read_geotiff(dem_path).empty
+    finally:
+        logger.remove(handler)
+    assert any("cannot be represented exactly as float64" in message for message in messages)
+    with pytest.raises(ValueError, match="cannot be represented exactly as float64"):
+        find_elevation_bounds(dem_path)
+    with pytest.raises(ValueError, match="cannot be represented exactly as float64"):
+        compute_stage_storage(dem_path, [43])
+    assert read_geotiff(dem_path, large)["Z"].tolist() == [42.0]
+    assert find_elevation_bounds(dem_path, large) == (42.0, 42.0)
+
+
+def test_raster_readers_reject_potentially_rounded_integer_nodata_metadata(tmp_path: Path) -> None:
+    dem_path = tmp_path / "ambiguous-nodata.tif"
+    large = 2**53
+    _write_dem(dem_path, np.array([[large, large + 2]], dtype=np.uint64), nodata=large)
+
+    assert read_geotiff(dem_path).empty
+    with pytest.raises(ValueError, match="supply the exact integer sentinel"):
+        find_elevation_bounds(dem_path)
+    assert read_geotiff(dem_path, large)["Z"].tolist() == [float(large + 2)]
+    assert find_elevation_bounds(dem_path, large) == (float(large + 2), float(large + 2))
+
+
+def test_raster_readers_exclude_nonfinite_float_elevations(tmp_path: Path) -> None:
+    dem_path = tmp_path / "nonfinite.tif"
+    _write_dem(dem_path, np.array([[1.25, np.nan, np.inf, -np.inf, -9999.0, 2.5]], dtype=np.float32))
+
+    assert read_geotiff(dem_path)["Z"].tolist() == [1.25, 2.5]
+    assert read_geotiff(dem_path, 2.5)["Z"].tolist() == [1.25, -9999.0]
+    assert find_elevation_bounds(dem_path) == (1.25, 2.5)
+    assert find_elevation_bounds(dem_path, 2.5) == (-9999.0, 1.25)
+
+
+def test_stage_storage_ignores_inexact_cells_excluded_by_independent_mask(tmp_path: Path) -> None:
+    dem_path = tmp_path / "masked-inexact.tif"
+    _write_dem(
+        dem_path,
+        np.array([[2**53 + 1, 42]], dtype=np.uint64),
+        mask=np.array([[0, 255]], dtype=np.uint8),
+        nodata=None,
+    )
+
+    assert find_elevation_bounds(dem_path) == (42.0, 42.0)
+    assert compute_stage_storage(dem_path, [43.0]) == {43.0: 1.0}
