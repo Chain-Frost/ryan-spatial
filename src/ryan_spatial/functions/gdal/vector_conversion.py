@@ -7,7 +7,7 @@ import tempfile
 from collections.abc import Iterator as _Iterator
 from contextlib import AbstractContextManager as _AbstractContextManager
 from pathlib import Path
-from typing import Any as Any
+from typing import Any as Any  # noqa: PLC0414 - legacy re-export used by Ryan Tools
 from typing import Literal, NamedTuple
 from typing import Protocol as _Protocol
 from typing import cast as _cast
