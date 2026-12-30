@@ -11,17 +11,47 @@ from osgeo import gdal, osr
 
 
 def validate_same_grid(input_files: Sequence[Path]) -> None:
-    """Require rasters to share a north-up pixel grid and coordinate reference system.
+    """Require rasters to share a north-up pixel grid and CRS.
 
-    Transforms must have positive X and negative Y pixel sizes and no rotation
-    or shear. Origin offsets must be whole pixels within an absolute tolerance
-    of 1e-8 pixel. Differences in pixel size must stay within that tolerance
-    even when accumulated across the full width or height of a tile. Rasters
-    with no CRS may share a local grid with other untagged rasters.
+    Parameters
+    ----------
+    input_files : sequence of pathlib.Path
+        Rasters to compare with the first input. An empty sequence passes.
+        Each raster must have a finite affine geotransform.
 
-    Raises:
-        ValueError: If an input has incompatible grid metadata.
-        RuntimeError: If GDAL cannot open an input.
+    Raises
+    ------
+    ValueError
+        An affine transform is missing or nonfinite, a raster is rotated
+        or sheared, or its CRS, pixel size or origin is incompatible with
+        the reference grid.
+    RuntimeError
+        GDAL cannot open an input dataset.
+
+    Notes
+    -----
+    Pixel sizes must be positive in X and negative in Y. The origin
+    displacement from the reference must fall within 1e-8 reference
+    pixels of a whole-pixel offset on each axis. The relative pixel-size
+    difference multiplied by the tile width or height must stay within
+    the same tolerance. Tagged rasters must have equivalent coordinate
+    reference systems according to GDAL. Rasters without CRS metadata
+    can share a local grid with other untagged rasters. The check uses
+    metadata alone and permits disjoint extents or different dimensions.
+
+    Examples
+    --------
+    Two untagged tiles on a 2-unit grid can meet at their edges.
+
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as directory:
+    ...     paths = [Path(directory) / name for name in ("west.tif", "east.tif")]
+    ...     driver = gdal.GetDriverByName("GTiff")
+    ...     for path, west in zip(paths, (100, 104), strict=True):
+    ...         tile = driver.Create(str(path), 2, 2, 1, gdal.GDT_Byte)
+    ...         _ = tile.SetGeoTransform((west, 2, 0, 200, 0, -2))
+    ...         tile = None
+    ...     validate_same_grid(paths)
     """
     tolerance = 1e-8
     reference_transform: tuple[float, float, float, float, float, float] | None = None
