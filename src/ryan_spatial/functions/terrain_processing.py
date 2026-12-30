@@ -34,11 +34,39 @@ class RasterReader(Protocol):
 
     nodata: float | None
 
-    def read(self, index: int) -> npt.NDArray[np.number[Any]]: ...
+    def read(self, index: int) -> npt.NDArray[np.number[Any]]:
+        """Read stored values from a single raster band.
+
+        Parameters
+        ----------
+        index : int
+            One-based band number.
+
+        Returns
+        -------
+        numpy.ndarray
+            Stored sample magnitudes in row and column order.
+        """
+        ...
 
     def xy(
         self, rows: npt.NDArray[np.integer[Any]], cols: npt.NDArray[np.integer[Any]]
-    ) -> tuple[Sequence[float], Sequence[float]]: ...
+    ) -> tuple[Sequence[float], Sequence[float]]:
+        """Map paired cell indices to their centres.
+
+        Parameters
+        ----------
+        rows : numpy.ndarray
+            Zero-based row indices.
+        cols : numpy.ndarray
+            Zero-based column indices paired with the row indices.
+
+        Returns
+        -------
+        tuple of sequence of float
+            X and Y coordinates in the dataset's coordinate units.
+        """
+        ...
 
 
 class _MaskedRaster(Protocol):
@@ -53,7 +81,28 @@ RasterContext: TypeAlias = AbstractContextManager[RasterReader]
 
 
 def read_geotiff(filename: str | Path, nodata_values: NodataValues = None) -> pd.DataFrame:
-    """Reads a GeoTIFF file and returns a DataFrame with X, Y, Z coordinates."""
+    """Read finite first-band GeoTIFF samples with their pixel-centre coordinates.
+
+    Parameters
+    ----------
+    filename : str or pathlib.Path
+        GeoTIFF to read.
+    nodata_values : float, sequence of float or None, optional
+        Sentinels compared by equality after casting the band to float64.
+        Large integers above 2**53 can become indistinguishable.
+        None uses the dataset NoData value if declared. An explicit
+        specification replaces the dataset default. Non-finite samples
+        are always excluded.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns ``X``, ``Y`` and ``Z`` in raster row and column order.
+        Coordinates use the raster's CRS units. The Z column contains
+        stored band values cast to float64 without scale or offset
+        conversion. A read error is logged and yields an empty frame
+        with the same columns.
+    """
     logger.info("Loading file: {}", filename)
     try:
         open_raster = cast(
@@ -92,8 +141,29 @@ def read_geotiff(filename: str | Path, nodata_values: NodataValues = None) -> pd
 
 
 def tile_data(df: pd.DataFrame, tile_size: float) -> list[TerrainTile]:
-    """Splits the DataFrame into tiles based on the specified tile size.
-    Returns a list of tuples containing tile indices and the corresponding tile DataFrame.
+    """Partition terrain samples into nonempty axis-aligned square tiles.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        Terrain samples with finite numeric ``X`` and ``Y`` columns in a shared
+        coordinate system. Other columns are carried through to the tiles.
+    tile_size : float
+        Positive tile side length in the same units as ``X`` and ``Y``.
+
+    Returns
+    -------
+    list of TerrainTile
+        Pairs of zero-based ``(x_index, y_index)`` and the tile's rows. The
+        grid starts at the minimum X and Y. Each interval includes its
+        lower bound and excludes its upper bound. Results follow X index,
+        then Y index. An empty input yields an empty list.
+
+    Examples
+    --------
+    >>> samples = pd.DataFrame({"X": [0.0, 10.0], "Y": [0.0, 0.0], "Z": [7.0, 9.0]})
+    >>> [(index, tile["Z"].tolist()) for index, tile in tile_data(samples, 10.0)]
+    [((0, 0), [7.0]), ((1, 0), [9.0])]
     """
     if df.empty:
         return []
@@ -133,10 +203,15 @@ def tile_data(df: pd.DataFrame, tile_size: float) -> list[TerrainTile]:
 
 
 def process_terrain_file(args_save_function: TerrainTask) -> None:
-    """Worker function to process a single terrain file.
+    """Process one terrain task from the multiprocessing pool.
 
-    Parameters:
-    - args_save_function: Tuple containing (args, save_function)
+    Parameters
+    ----------
+    args_save_function : TerrainTask
+        Pair of the file-processing arguments and the output callback.
+        The arguments are input filename, output directory, NoData
+        specification and optional tile size in raster coordinate units.
+        See ``process_terrain_file_inner`` for the callback signatures.
     """
     args, save_function = args_save_function
     process_terrain_file_inner(*args, save_function)
@@ -149,14 +224,24 @@ def process_terrain_file_inner(
     tile_size: float | None,
     save_function: SaveFunction,
 ) -> None:
-    """Processes a single terrain file: reads, tiles, and saves using the provided save_function.
+    """Read and export valid terrain samples, optionally in square tiles.
 
-    Parameters:
-    - filename: Path to the GeoTIFF file
-    - output_dir: Directory to save the output
-    - nodata_values: List of nodata values to mask
-    - tile_size: Size of each tile
-    - save_function: Function to save the data
+    Parameters
+    ----------
+    filename : str or pathlib.Path
+        GeoTIFF to process.
+    output_dir : pathlib.Path
+        Destination directory passed to the callback.
+    nodata_values : NodataValues
+        Explicit NoData sentinel or sequence, or None to use the dataset
+        default. Non-finite band samples are always excluded.
+    tile_size : float or None
+        Positive tile side length in raster coordinate units. None or
+        zero exports the observations as one frame.
+    save_function : callable
+        Callback accepting the frame, destination directory and filename
+        stem. When tiling is enabled, append the zero-based X and Y tile
+        indices to these arguments. A file without usable rows is skipped.
     """
     logger.info("Processing file: {}", filename)
 
@@ -194,14 +279,24 @@ def parallel_process_multiple_terrain(
     save_function: SaveFunction,
     log_queue: LogQueue | None = None,
 ) -> None:
-    """Orchestrates the processing of multiple terrain files in parallel.
+    """Read and export terrain files concurrently in a process pool.
 
-    Parameters:
-    - files: List of file paths to process
-    - output_dir: Directory to save the output files
-    - nodata_values: List of nodata values to mask
-    - tile_size: Size of each tile
-    - save_function: Function to save the data
+    Parameters
+    ----------
+    files : sequence of pathlib.Path
+        GeoTIFFs to process independently. Each retains its coordinate units.
+    output_dir : pathlib.Path
+        Destination directory passed to the callback.
+    nodata_values : NodataValues
+        Common NoData override, or None to use each dataset's default.
+    tile_size : float or None
+        Positive tile side length in each raster's coordinate units.
+        None or zero exports each usable file as one frame.
+    save_function : callable
+        Pickleable output callback. See ``process_terrain_file_inner`` for
+        its arguments. Calls for different files can run concurrently.
+    log_queue : LogQueue or None, optional
+        Shared queue for worker logging, if provided.
     """
     # Create tasks for each file as ((args), save_function)
     tasks: list[TerrainTask] = [((str(file), output_dir, nodata_values, tile_size), save_function) for file in files]

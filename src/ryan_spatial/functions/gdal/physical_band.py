@@ -13,26 +13,85 @@ class PhysicalBandMetadata(Protocol):
     """Metadata exposed by rasterio for each band."""
 
     @property
-    def units(self) -> tuple[str | None, ...]: ...
+    def units(self) -> tuple[str | None, ...]:
+        """Describe the dataset's per-band units.
+
+        Returns
+        -------
+        tuple[str | None, ...]
+            Unit labels, using None for untagged bands.
+        """
+        ...
 
     @property
-    def scales(self) -> tuple[float, ...]: ...
+    def scales(self) -> tuple[float, ...]:
+        """Describe the dataset's per-band scales.
+
+        Returns
+        -------
+        tuple[float, ...]
+            Multiplicative factors applied to stored sample values before offsets.
+        """
+        ...
 
     @property
-    def offsets(self) -> tuple[float, ...]: ...
+    def offsets(self) -> tuple[float, ...]:
+        """Describe the dataset's per-band offsets.
+
+        Returns
+        -------
+        tuple[float, ...]
+            Additive offsets in the physical units of each band.
+        """
+        ...
 
     @property
-    def dtypes(self) -> tuple[str, ...]: ...
+    def dtypes(self) -> tuple[str, ...]:
+        """Describe the dataset's per-band dtypes.
+
+        Returns
+        -------
+        tuple[str, ...]
+            NumPy data type names for the stored samples.
+        """
+        ...
 
 
 def validate_unscaled_band(
     raster: PhysicalBandMetadata, path: str | Path, *, unit: str, allow_untagged_units: bool = False
 ) -> None:
-    """Require real, unpacked samples in the expected unit from a single-band raster.
+    """Validate that first-band metadata describes unpacked physical samples.
 
-    Equivalent spellings are accepted, but another numerical scale must be
-    converted explicitly before use. Allowing untagged bands preserves the
-    caller's assumption; it does not establish the source unit.
+    Parameters
+    ----------
+    raster : PhysicalBandMetadata
+        Raster metadata with a unit, scale, offset and data type slot for
+        at least one band. Only the first band's entries are inspected.
+    path : str or pathlib.Path
+        Source path for error diagnostics.
+    unit : str
+        Expected physical unit label. Registered equivalent spellings
+        and recognised metre aliases are accepted at the same scale.
+    allow_untagged_units : bool, optional
+        Accept an absent unit tag on the assumption that the samples use
+        the expected unit.
+
+    Raises
+    ------
+    ValueError
+        If band 1 has a scale other than one, an offset other than zero,
+        an incompatible unit tag or a sample type other than real integer
+        or floating point.
+
+    Notes
+    -----
+    Validation inspects metadata without reading samples or converting units.
+
+    Examples
+    --------
+    >>> from types import SimpleNamespace
+    >>> band = SimpleNamespace(units=("metre",), scales=(1.0,), offsets=(0.0,), dtypes=("float32",))
+    >>> validate_unscaled_band(band, "elevation.tif", unit="m")
     """
     scale, offset = raster.scales[0], raster.offsets[0]
     unit_label = "metre" if unit == "m" else unit
