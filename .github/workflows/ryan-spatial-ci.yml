@@ -125,7 +125,7 @@ jobs:
         if: runner.os == 'Windows' && matrix.python == '3.15'
         run: |
           python -I -c "from osgeo import gdal; import sys; sys.exit(int(gdal.VersionInfo('VERSION_NUM')) < 3120000)"
-      - uses: Chain-Frost/ryan-tools/.github/actions/specialist-runtime@cca048c37fe67b00f47b82d2617eadaea61c5aab
+      - uses: Chain-Frost/ryan-tools/.github/actions/specialist-runtime@78fe8290548cab24184c378b821985811ecba196
         with:
           python: ${{ matrix.python }}
           validation-first: >-
