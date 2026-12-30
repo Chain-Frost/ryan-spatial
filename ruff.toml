@@ -12,6 +12,7 @@ extend-exclude = [
 
 [lint]
 select = [
+    "D",      # NumPy scientific contracts, scoped below
     # Core correctness and Python errors.
     "E",      # pycodestyle errors
     "W",      # pycodestyle warnings
@@ -103,7 +104,12 @@ ignore = [
     "E501",   # line too long
 ]
 
+[lint.pydocstyle]
+convention = "numpy"
+
 [lint.per-file-ignores]
+# Match the scientific modules selected in pyproject.toml.
+"!{src/ryan_spatial/functions/gdal/physical_band.py,src/ryan_spatial/functions/gdal/stage_storage.py,src/ryan_spatial/functions/geometry/raster_coordinates.py,src/ryan_spatial/functions/terrain_processing.py}" = ["D"]
 "tests/**/*.py" = ["A", "E402", "INP001", "N", "S101", "S108", "SLF001"]
 "src/ryan_spatial/functions/gdal/profiling.py" = ["C901"]
 "src/ryan_spatial/functions/gdal/vector_conversion.py" = ["C901"]

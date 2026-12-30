@@ -94,7 +94,29 @@ def _validate_volume_crs(source: _RasterDataset, path: Path) -> None:
 
 
 def find_elevation_bounds(dem_path: Path, nodata_value: float | None = None) -> tuple[float, float]:
-    """Return finite bounds in metres from an unpacked DEM using block streaming."""
+    """Scan finite elevation bounds from one unpacked DEM band.
+
+    Parameters
+    ----------
+    dem_path : pathlib.Path
+        Single-band terrain with elevations in metres. Untagged values
+        are assumed to be metres. Bounds do not require a projected CRS.
+    nodata_value : float, optional
+        Override the dataset sentinel. Independent masks and nonfinite
+        sample exclusions still apply.
+
+    Returns
+    -------
+    tuple of float
+        Minimum and maximum usable elevations in metres on the source datum.
+
+    Raises
+    ------
+    FileNotFoundError
+        The DEM file is absent.
+    ValueError
+        Incompatible band count, unit or packing, or no valid samples.
+    """
     if not dem_path.is_file():
         msg = f"DEM does not exist: {dem_path}"
         raise FileNotFoundError(msg)
@@ -117,12 +139,49 @@ def find_elevation_bounds(dem_path: Path, nodata_value: float | None = None) -> 
 def compute_stage_storage(
     dem_path: Path, levels: Sequence[float], nodata_value: float | None = None, *, level_unit: str = "m"
 ) -> dict[float, float]:
-    """Return cumulative volume (m³), keyed by increasing stages in metres.
+    """Compute experimental cumulative storage for horizontal water surfaces.
 
-    Explicit level_unit declares the input stage scale (default metres).
-    Stage values must refer to the DEM vertical datum. The DEM itself must
-    contain unpacked metre elevations; untagged bands retain the legacy metre
-    assumption. Geographic or non-metre horizontal CRSs are rejected.
+    Parameters
+    ----------
+    dem_path : pathlib.Path
+        Single unscaled DEM band in a projected metre-based CRS. Elevations
+        must be metres. An untagged vertical unit is assumed to be metres.
+    levels : sequence of float
+        Nonempty, strictly increasing finite stages on the DEM vertical datum.
+    nodata_value : float, optional
+        Replace the numeric sentinel from the DEM. Independent masks are
+        honoured and nonfinite cells are always excluded.
+    level_unit : str, optional
+        Length unit of the supplied stages. Conversion to metres does not
+        transform vertical datums.
+
+    Returns
+    -------
+    dict of float to float
+        Increasing stage in metres mapped to cumulative volume in m³.
+        A wholly dry surface over valid terrain yields zero.
+
+    Raises
+    ------
+    FileNotFoundError
+        The DEM file is absent.
+    ValueError
+        Invalid stages, units, projection, cell area or band metadata,
+        or there are no usable cells.
+
+    Notes
+    -----
+    For stage h, sum max(h - z, 0) over valid cell elevations z and
+    multiply by the absolute affine determinant in m². Block histograms
+    accumulate cell counts and elevation sums. Disconnected depressions
+    count towards storage. Mask the intended basin before calculation.
+
+    Examples
+    --------
+    Two cells with elevations 1 and 3 m, area 4 m² each, at a stage of 2 m.
+
+    >>> 4 * sum(max(2 - z, 0) for z in [1, 3])
+    4
     """
     path = dem_path.absolute()
     if not path.is_file():

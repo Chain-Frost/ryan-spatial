@@ -42,3 +42,11 @@ where = ["src"]
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib --strict-markers -rs"
 markers = ["slow: optional longer-running integration checks"]
+
+[tool.scientific-docstrings]
+modules = [
+  "ryan_spatial.functions.gdal.physical_band",
+  "ryan_spatial.functions.gdal.stage_storage",
+  "ryan_spatial.functions.geometry.raster_coordinates",
+  "ryan_spatial.functions.terrain_processing",
+]
