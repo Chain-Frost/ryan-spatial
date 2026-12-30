@@ -19,6 +19,8 @@ from loguru import logger
 from ryan_core.functions.loguru_helpers import LogQueue, finish_worker_pool, worker_initializer
 from tqdm import tqdm
 
+from ._raster_values import valid_float64_values
+
 NodataValue: TypeAlias = int | float
 NodataValues: TypeAlias = NodataValue | Sequence[NodataValue] | None
 TerrainTile: TypeAlias = tuple[tuple[int, int], pd.DataFrame]
@@ -32,7 +34,7 @@ TerrainTask: TypeAlias = tuple[TerrainTaskArguments, SaveFunction]
 class RasterReader(Protocol):
     """Subset of Rasterio's dataset reader used by this module."""
 
-    nodata: float | None
+    nodata: int | float | None
 
     def read(self, index: int) -> npt.NDArray[np.number[Any]]:
         """Read stored values from a single raster band.
@@ -69,14 +71,6 @@ class RasterReader(Protocol):
         ...
 
 
-class _MaskedRaster(Protocol):
-    """Float raster masking surface across supported NumPy typing releases."""
-
-    mask: npt.NDArray[np.bool_]
-
-    def compressed(self) -> npt.NDArray[np.float64]: ...
-
-
 RasterContext: TypeAlias = AbstractContextManager[RasterReader]
 
 
@@ -87,12 +81,13 @@ def read_geotiff(filename: str | Path, nodata_values: NodataValues = None) -> pd
     ----------
     filename : str or pathlib.Path
         GeoTIFF to read.
-    nodata_values : float, sequence of float or None, optional
-        Sentinels compared by equality after casting the band to float64.
-        Large integers above 2**53 can become indistinguishable.
+    nodata_values : int, float, sequence of int or float, or None, optional
         None uses the dataset NoData value if declared. An explicit
-        specification replaces the dataset default. Non-finite samples
-        are always excluded.
+        specification replaces the dataset default. Integer samples are
+        compared exactly before conversion. For integer bands, floating-point
+        NoData metadata with magnitude at least 2**53 requires an explicit
+        integer sentinel because Rasterio may have rounded the metadata.
+        Non-finite samples are always excluded.
 
     Returns
     -------
@@ -100,8 +95,9 @@ def read_geotiff(filename: str | Path, nodata_values: NodataValues = None) -> pd
         Columns ``X``, ``Y`` and ``Z`` in raster row and column order.
         Coordinates use the raster's CRS units. The Z column contains
         stored band values cast to float64 without scale or offset
-        conversion. A read error is logged and yields an empty frame
-        with the same columns.
+        conversion. A read error, ambiguous integer NoData metadata,
+        or an integer elevation that cannot be represented exactly as
+        float64 is logged and yields an empty frame with the same columns.
     """
     logger.info("Loading file: {}", filename)
     try:
@@ -112,26 +108,20 @@ def read_geotiff(filename: str | Path, nodata_values: NodataValues = None) -> pd
         with open_raster(filename) as f:
             source_band = f.read(1)
 
-            # Use nodata value from file if nodata_values is None
-            file_nodata: float | None = f.nodata
             normalized_nodata_values: Sequence[NodataValue]
             if nodata_values is None:
+                file_nodata = f.nodata
                 normalized_nodata_values = [file_nodata] if file_nodata is not None else []
             else:
                 normalized_nodata_values = nodata_values if isinstance(nodata_values, Sequence) else [nodata_values]
 
-            # Mask out the nodata and unwanted values
-            band: npt.NDArray[np.float64] = source_band.astype(np.float64)
-            for value in normalized_nodata_values:
-                band = np.where(band == value, np.nan, band)
-            mask_invalid = cast("Callable[[npt.NDArray[np.float64]], _MaskedRaster]", getattr(np.ma, "masked_invalid"))  # noqa: B009 -- NumPy 2.3 stubs omit this public callable signature.
-            masked_band = mask_invalid(band)
-
-            # Get coordinates
-            row, col = np.where(~masked_band.mask)
+            valid, elevations = valid_float64_values(
+                source_band, normalized_nodata_values, metadata_nodata=nodata_values is None
+            )
+            row, col = np.nonzero(valid)
             x, y = f.xy(row, col)
 
-        df = pd.DataFrame({"X": x, "Y": y, "Z": masked_band.compressed()})
+        df = pd.DataFrame({"X": x, "Y": y, "Z": elevations})
         logger.debug("DataFrame shape after loading: {}", df.shape)
         return df
 
