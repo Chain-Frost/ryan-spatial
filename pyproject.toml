@@ -44,6 +44,8 @@ addopts = "--import-mode=importlib --strict-markers -rs"
 markers = ["slow: optional longer-running integration checks"]
 
 [tool.scientific-docstrings]
+minimum-contracts = 17
+minimum-examples = 8
 modules = [
   "ryan_spatial.functions.gdal.physical_band",
   "ryan_spatial.functions.gdal.stage_storage",
@@ -51,4 +53,5 @@ modules = [
   "ryan_spatial.functions.terrain_processing",
   "ryan_spatial.functions.gdal.raster_grid",
   "ryan_spatial.functions.gdal.terrain_mosaic",
+  "ryan_spatial.functions.gdal.terrain_crop",
 ]
