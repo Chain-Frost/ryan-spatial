@@ -10,7 +10,7 @@ from ryan_spatial.functions import terrain_processing
 
 
 class TestTileData:
-    def test_tile_data_exact_fit(self):
+    def test_tile_data_exact_fit(self) -> None:
         """Test tiling when data fits exactly into tiles."""
         # Create 4x4 grid
         x = np.array([0, 1, 0, 1])
@@ -26,7 +26,7 @@ class TestTileData:
         indices = sorted([t[0] for t in tiles])
         assert indices == [(0, 0), (0, 1), (1, 0), (1, 1)]
 
-    def test_tile_data_partial_fit(self):
+    def test_tile_data_partial_fit(self) -> None:
         """Test tiling when data extends beyond tile boundaries."""
         x = np.array([0, 1.5])
         y = np.array([0, 0])
@@ -49,7 +49,7 @@ class TestTileData:
         assert len(t1) == 1
         assert t1.iloc[0]["X"] == 1.5
 
-    def test_tile_data_empty(self):
+    def test_tile_data_empty(self) -> None:
         """Test tiling with empty DataFrame."""
         df = pd.DataFrame({"X": [], "Y": [], "Z": []})
         tiles = terrain_processing.tile_data(df, tile_size=10)
@@ -58,7 +58,7 @@ class TestTileData:
 
 class TestReadGeoTiff:
     @patch("rasterio.open")
-    def test_read_geotiff_success(self, mock_open: MagicMock):
+    def test_read_geotiff_success(self, mock_open: MagicMock) -> None:
         """Test successful reading of GeoTIFF."""
         mock_ds = MagicMock()
         mock_open.return_value.__enter__.return_value = mock_ds
@@ -82,7 +82,7 @@ class TestReadGeoTiff:
         assert list(df["Z"]) == [1, 2, 3, 4]
 
     @patch("rasterio.open")
-    def test_read_geotiff_nodata(self, mock_open: MagicMock):
+    def test_read_geotiff_nodata(self, mock_open: MagicMock) -> None:
         """Test reading with nodata masking."""
         mock_ds = MagicMock()
         mock_open.return_value.__enter__.return_value = mock_ds
@@ -100,7 +100,7 @@ class TestReadGeoTiff:
         assert -9999 not in df["Z"].to_numpy()
 
     @patch("rasterio.open")
-    def test_read_geotiff_error(self, mock_open: MagicMock):
+    def test_read_geotiff_error(self, mock_open: MagicMock) -> None:
         """Test error handling during read."""
         mock_open.side_effect = Exception("File not found")
         df = terrain_processing.read_geotiff("missing.tif")
@@ -110,7 +110,7 @@ class TestReadGeoTiff:
 
 class TestProcessTerrainFile:
     @patch("ryan_spatial.functions.terrain_processing.read_geotiff")
-    def test_process_terrain_file_inner_tiled(self, mock_read: MagicMock):
+    def test_process_terrain_file_inner_tiled(self, mock_read: MagicMock) -> None:
         """Test processing with tiling."""
         df = pd.DataFrame({"X": [0, 10], "Y": [0, 0], "Z": [1, 2]})
         mock_read.return_value = df
@@ -126,7 +126,7 @@ class TestProcessTerrainFile:
         assert save_mock.call_count == 2
 
     @patch("ryan_spatial.functions.terrain_processing.read_geotiff")
-    def test_process_terrain_file_inner_no_tile(self, mock_read: MagicMock):
+    def test_process_terrain_file_inner_no_tile(self, mock_read: MagicMock) -> None:
         """Test processing without tiling."""
         df = pd.DataFrame({"X": [0], "Y": [0], "Z": [1]})
         mock_read.return_value = df
@@ -143,7 +143,7 @@ class TestProcessTerrainFile:
         assert args[2] == "test"  # base filename
 
     @patch("ryan_spatial.functions.terrain_processing.read_geotiff")
-    def test_process_terrain_file_inner_empty(self, mock_read: MagicMock):
+    def test_process_terrain_file_inner_empty(self, mock_read: MagicMock) -> None:
         """Test processing empty file."""
         mock_read.return_value = pd.DataFrame(columns=["X", "Y", "Z"])
         save_mock = MagicMock()
@@ -158,7 +158,7 @@ class TestProcessTerrainFile:
 class TestParallelProcessing:
     @patch("ryan_spatial.functions.terrain_processing.Pool")
     @patch("ryan_spatial.functions.terrain_processing.cpu_count")
-    def test_parallel_process_multiple_terrain(self, mock_cpu: MagicMock, mock_pool: MagicMock):
+    def test_parallel_process_multiple_terrain(self, mock_cpu: MagicMock, mock_pool: MagicMock) -> None:
         """Test parallel processing orchestration."""
         mock_cpu.return_value = 2
         pool_instance = mock_pool.return_value.__enter__.return_value
