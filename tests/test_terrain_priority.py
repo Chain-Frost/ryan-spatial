@@ -2,6 +2,7 @@
 
 import hashlib
 from pathlib import Path
+from typing import TypedDict
 
 import numpy as np
 import pytest
@@ -13,6 +14,10 @@ from rasterio.warp import transform_bounds
 
 from ryan_spatial.functions.gdal.terrain_crop import allocate_retained_coverage
 from ryan_spatial.functions.gdal.terrain_mosaic import compose_terrain, require_horizontal_crs
+
+
+class _ResolutionOverride(TypedDict, total=False):
+    resolution_m: float
 
 
 def _write(path: Path, values: NDArray[np.float64], crs: CRS, transform: Affine) -> None:
@@ -133,3 +138,56 @@ def test_retained_coverage_includes_requested_seam_buffer() -> None:
     assert retained_higher[7, 7]
     assert retained_lower[4, 7]  # two-cell seam allowance beneath the higher layer
     assert not retained_lower[7, 7]  # deep redundant overlap is removed
+
+
+@pytest.mark.parametrize(
+    ("resolution", "expected_transform", "shape", "cell", "elevation"),
+    [
+        (None, Affine(2, 0, 100, 0, -2, 208), (4, 5), (1, 1), 19.0),
+        (1.0, Affine(1, 0, 101, 0, -1, 208), (8, 8), (2, 2), 21.5),
+    ],
+)
+def test_bilinear_mosaic_preserves_plane_on_snapped_grid(
+    tmp_path: Path,
+    resolution: float | None,
+    expected_transform: Affine,
+    shape: tuple[int, int],
+    cell: tuple[int, int],
+    elevation: float,
+) -> None:
+    crs = CRS.from_epsg(28350)
+    transform = Affine(2, 0, 101, 0, -2, 209)
+    src = tmp_path / "plane.tif"
+    # Centres are x = 102, 104, ... and y = 208, 206, ... .
+    # z = 3(x - 100) + 2(y - 200), with 22 m at the first centre.
+    plane = 22.0 + 6.0 * np.arange(5)[None, :] - 4.0 * np.arange(5)[:, None]
+    _write(src, plane, crs, transform)
+    resolution_options: _ResolutionOverride = {} if resolution is None else {"resolution_m": resolution}
+    mosaic = compose_terrain(
+        [src],
+        target_crs=crs,
+        directory=tmp_path / "base",
+        bounds=(101.25, 200.25, 108.75, 207.75),
+        **resolution_options,
+    )
+    shifted_src = tmp_path / "shifted.tif"
+    _write(shifted_src, plane + 16.0, crs, transform)
+    shifted = compose_terrain(
+        [shifted_src],
+        target_crs=crs,
+        directory=tmp_path / "shifted",
+        bounds=(101.25, 200.25, 108.75, 207.75),
+        **resolution_options,
+    )
+
+    assert mosaic.resolution_m == expected_transform.a
+    with rasterio.open(mosaic.dem) as base, rasterio.open(shifted.dem) as offset:
+        assert base.shape == offset.shape == shape
+        assert base.transform == offset.transform == expected_transform
+        assert base.crs == offset.crs == crs
+        np.testing.assert_array_equal(base.read_masks(1), offset.read_masks(1))
+        assert base.read_masks(1)[cell] == 255
+        assert base.read(1)[cell] == pytest.approx(elevation, abs=0.0, rel=0.0)
+        assert offset.read(1)[cell] == pytest.approx(elevation + 16.0, abs=0.0, rel=0.0)
+    with rasterio.open(mosaic.source_index) as source:
+        assert source.read(1)[cell] == 1
