@@ -85,6 +85,7 @@ Add an extra inside the package requirement when needed, for example
 `ryan-spatial[full]`.
 
 ## Validation and related projects
+[Terrain evidence](docs/TERRAIN_EVIDENCE.md) records grid, resampling and crop checks.
 
 Before combining rasters, check the CRS and its units, affine transform,
 grid alignment and NoData mask. Check projected linear units before deriving
