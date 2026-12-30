@@ -1,33 +1,47 @@
-# ryan-spatial
+# Ryan Spatial
 
-Raster and vector processing, terrain analysis, LiDAR and QGIS project inspection.
+Use Ryan Spatial to audit QGIS projects, process terrain grids and work with point clouds.
+You can inspect a project's layer references without opening QGIS or installing GDAL.
 
-[Install](#install-from-pypi) · [Example](#list-qgis-layer-sources) ·
-[Extras](#optional-features) · [Offline install](#install-offline) ·
-[Validation and related projects](#validation-and-related-projects)
+| Task | Start here | Install |
+| --- | --- | --- |
+| Check where a QGIS project looks for its data | [Layer source example](#list-qgis-layer-sources) | Base |
+| Compare two project files | [Project comparison](src/ryan_spatial/functions/qgis_project_comparison.py) | Base |
+| Check grid alignment before combining rasters | [Grid checks](src/ryan_spatial/functions/gdal/raster_grid.py) | `raster` and [GDAL](#native-gdal) |
+| Convert LAZ point clouds to LAS | [LiDAR functions](src/ryan_spatial/functions/lidar_processing.py) | `lidar` |
 
 ## Install from PyPI
 
-Use Python 3.11 or later. The CI runtime matrix covers Python 3.11, 3.13 and 3.15.
+Use Python 3.11 or later. The first example uses the base package.
 
 ```console
 python -m pip install ryan-spatial
 ```
 
-See [ryan-spatial on PyPI](https://pypi.org/project/ryan-spatial/) for release files and metadata.
+[Optional features](#optional-features) · [Offline installation](#install-offline) ·
+[PyPI releases](https://pypi.org/project/ryan-spatial/) · [Validation](#validation-and-related-projects)
 
 ## List QGIS layer sources
+
+After moving a project, check which layers still refer to the old directory.
+Run this beside your `.qgs` or `.qgz` file and substitute its name below.
 
 ```python
 from pathlib import Path
 
-from ryan_spatial.functions.qgis_project import project_layer_sources
+from ryan_spatial.functions.qgis_project import local_source_path, project_layer_sources
 
-for layer in project_layer_sources(Path("catchment.qgz")):
-    print(layer.name, layer.provider, layer.uri)
+project = Path("catchment.qgz")
+for layer in project_layer_sources(project):
+    path = local_source_path(project, layer.uri, provider=layer.provider)
+    print(layer.name, layer.provider, path if path is not None else "Check provider")
 ```
 
-Use a local `.qgs` or `.qgz` project. This reads the declared source URIs
+For a layer pointing to `./water.gpkg|layername=streams`, the output identifies the
+GeoPackage relative to the project folder. **Check provider** means the source could
+not be resolved as a local path, as with a web service. It does not imply a broken layer.
+
+The example reads the declared source URIs
 without opening layer data or launching QGIS. Check source accessibility,
 coordinate reference systems and layer contents separately.
 
