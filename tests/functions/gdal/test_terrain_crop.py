@@ -172,3 +172,24 @@ def test_failed_native_verification_removes_crop_and_preserves_source(tmp_path: 
 
     assert list(output.iterdir()) == []
     assert layer.source.read_bytes() == source_bytes
+
+
+@pytest.mark.parametrize("conservative", [False, True])
+def test_crop_centres_and_touched_boundary_preserve_native_values(tmp_path: Path, conservative: bool) -> None:
+    values = np.arange(16, dtype=np.float32).reshape(4, 4)
+    layer = _terrain(tmp_path / "terrain.tif", values)
+    # The western native pixel is touched from x=0.75 to 1, but its centre is x=0.5.
+    bounds = AnalysisBounds(X + 0.75, Y, X + 4.0, Y + 4.0)
+    grid, (planned,) = build_plan([layer], tmp_path / "crop", bounds, SOURCE_CRS, 2.0, 0.0)
+    if conservative:
+        write_layer(planned, grid, bounds, conservative_native=True)
+    else:
+        write_layer(planned, grid, bounds)
+
+    expected = values.copy()
+    if not conservative:
+        expected[:, 0] = NODATA
+    with rasterio.open(planned.output) as result:
+        assert result.transform == Affine(1, 0, X, 0, -1, Y + 4)
+        np.testing.assert_array_equal(result.read(1), expected)
+        np.testing.assert_array_equal(result.read_masks(1) != 0, expected != NODATA)
