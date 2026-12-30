@@ -1,6 +1,7 @@
 """Tests for ryan_spatial.functions.lidar_processing."""
 
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -10,7 +11,7 @@ from ryan_spatial.functions import lidar_processing as lp
 
 
 @pytest.fixture
-def mock_laspy_open():
+def mock_laspy_open() -> Iterator[MagicMock]:
     with patch("ryan_spatial.functions.lidar_processing.laspy.open") as mock_open:
         yield mock_open
 
@@ -46,6 +47,8 @@ def test_convert_laz_to_las_overwrite(tmp_path: Path, mock_laspy_open: MagicMock
 
     with pytest.raises(FileExistsError):
         lp.convert_laz_to_las(source, output, overwrite=False)
+
+    mock_laspy_open.assert_not_called()
 
 
 def test_convert_laz_to_las_invalid_chunk(tmp_path: Path) -> None:

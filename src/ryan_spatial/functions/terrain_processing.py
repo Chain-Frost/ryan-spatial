@@ -125,7 +125,7 @@ def read_geotiff(filename: str | Path, nodata_values: NodataValues = None) -> pd
         logger.debug("DataFrame shape after loading: {}", df.shape)
         return df
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - keep per-file failures as empty frames with diagnostics
         logger.error("Error reading file {}: {}", filename, e)
         return pd.DataFrame(columns=["X", "Y", "Z"])
 

@@ -1,0 +1,26 @@
+[
+  {
+    "id": "spatial.local_source_path",
+    "module": "ryan_spatial.functions.qgis_project",
+    "function": "local_source_path",
+    "title": "Resolve a QGIS layer source relative to a project",
+    "keywords": [
+      "QGIS layer source",
+      "GeoPackage path",
+      "project URI"
+    ],
+    "inputs": {
+      "project_path": "Path to the QGS or QGZ project.",
+      "uri": "Layer source URI, including any layer selector.",
+      "provider": "QGIS provider key."
+    },
+    "result": {
+      "path": "Local Path or None for unsupported or remote sources."
+    },
+    "limits": "Resolution does not check file existence, layer validity or CRS. Use the correct platform for drive paths.",
+    "example": "from pathlib import Path\nfrom ryan_spatial.functions.qgis_project import local_source_path\n\nproject = Path.cwd() / \"catchment.qgs\"\npath = local_source_path(project, \"./water.gpkg|layername=streams\", provider=\"ogr\")\nassert path == project.parent / \"water.gpkg\"\nassert local_source_path(project, \"https://example.org/map\", provider=\"wms\") is None\n",
+    "expected": "The local path ends in water.gpkg and the web service returns None.",
+    "requires": [],
+    "native": false
+  }
+]
