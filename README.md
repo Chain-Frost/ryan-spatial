@@ -10,6 +10,9 @@ You can inspect a project's layer references without opening QGIS or installing 
 | Check grid alignment before combining rasters | [Grid checks](src/ryan_spatial/functions/gdal/raster_grid.py) | `raster` and [GDAL](#native-gdal) |
 | Convert LAZ point clouds to LAS | [LiDAR functions](src/ryan_spatial/functions/lidar_processing.py) | `lidar` |
 
+The base wheel includes a tested offline example in [capabilities.json](src/ryan_spatial/capabilities.json).
+With Ryan Tools installed, use `ryan-tools guide spatial.local_source_path` to inspect its assumptions and expected result.
+
 ## Install from PyPI
 
 Use Python 3.11 or later. The first example uses the base package.
