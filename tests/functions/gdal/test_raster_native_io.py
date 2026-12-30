@@ -143,12 +143,13 @@ def test_raster_footprint_preserves_nodata_geometry_and_source_metadata(
     assert fiona.listlayers(output) == [expected_layer]
     with fiona.open(output, layer=expected_layer) as result:
         assert result.crs.to_epsg() == SOURCE_CRS.to_epsg()
-        assert result.bounds == (450002.0, 6499991.0, 450008.0, 6500000.0)
         assert len(result) == 1
         feature = next(iter(result))
         assert feature.properties["location"] == str(source)
         assert feature.geometry is not None
-        assert shape(feature.geometry).area == pytest.approx(48.0)
+        geometry = shape(feature.geometry)
+        assert geometry.bounds == (450002.0, 6499991.0, 450008.0, 6500000.0)
+        assert geometry.area == pytest.approx(48.0)
 
 
 def test_raster_footprint_protects_output_created_during_computation(
