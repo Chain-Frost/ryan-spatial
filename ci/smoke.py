@@ -9,8 +9,5 @@ if not (callable(find_qgis_projects)):
 
 # Run only this project's reviewed example from the isolated candidate wheel.
 recipes = json.loads(files("ryan_spatial").joinpath("capabilities.json").read_text(encoding="utf-8"))
-(recipe,) = recipes
-if recipe["id"] != "spatial.local_source_path":
-    message = "Unexpected installed recipe"
-    raise SystemExit(message)
+(recipe,) = [recipe for recipe in recipes if recipe["id"] == "spatial.local_source_path"]
 exec(recipe["example"], {})  # noqa: S102 - trusted wheel smoke test only

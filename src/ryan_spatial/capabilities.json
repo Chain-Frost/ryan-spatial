@@ -22,5 +22,91 @@
     "expected": "The local path ends in water.gpkg and the web service returns None.",
     "requires": [],
     "native": false
+  },
+  {
+    "id": "spatial.sample_raster_along_line",
+    "module": "ryan_spatial.functions.gdal.profiling",
+    "function": "sample_raster_along_line",
+    "title": "Sample a raster along a line and retain missing stations",
+    "keywords": [
+      "sample raster",
+      "raster line sampling",
+      "raster profile",
+      "bilinear interpolation"
+    ],
+    "inputs": {
+      "line": "Positive-length Shapely LineString in the raster CRS.",
+      "raster_path": "Rasterio-readable dataset. The routine samples band 1.",
+      "spacing": "Optional positive maximum station spacing in raster CRS units. Defaults to half the smaller cell dimension.",
+      "method": "Default bilinear_masked requires a valid containing cell and renormalises interpolation weights over valid neighbours. Other choices are bilinear, bilinear_valid and nearest."
+    },
+    "result": {
+      "distances": "Planar float64 station distances in CRS units, including the endpoints. The example uses metres.",
+      "values": "Float64 samples in stored band units. NaN marks a missing sample for the selected method."
+    },
+    "limits": "Supply coordinates in the raster CRS. The calculation applies neither band scale and offset nor a vertical datum conversion. The weights interpolate station values between cell centres. Polygon aggregates and fractional area weighting require a separate method.",
+    "example": "from pathlib import Path\nfrom tempfile import TemporaryDirectory\n\nimport numpy as np\nimport rasterio\nfrom rasterio.transform import from_origin\nfrom shapely.geometry import LineString\n\nfrom ryan_spatial.functions.gdal.profiling import sample_raster_along_line\n\nwith TemporaryDirectory() as directory:\n    path = Path(directory) / \"profile.tif\"\n    with rasterio.open(\n        path, \"w\", driver=\"GTiff\", width=3, height=1, count=1,\n        dtype=\"float32\", crs=\"EPSG:7850\",\n        transform=from_origin(100, 200, 1, 1), nodata=-999.0,\n    ) as raster:\n        raster.write(np.array([[2.0, 4.0, -999.0]], dtype=np.float32), 1)\n    line = LineString([(100.5, 199.5), (102.5, 199.5)])\n    distances, values = sample_raster_along_line(line, path, spacing=0.5)\n\nprint(\"Stations (m):\", distances.tolist())\nprint(\"Samples (stored band units):\", values.tolist())\nnp.testing.assert_array_equal(distances, [0.0, 0.5, 1.0, 1.5, 2.0])\nnp.testing.assert_array_equal(values, [2.0, 3.0, 4.0, np.nan, np.nan])\n",
+    "expected": "Stations [0.0, 0.5, 1.0, 1.5, 2.0] m and samples [2.0, 3.0, 4.0, NaN, NaN] in stored band units.",
+    "requires": [
+      "ryan-spatial[raster]"
+    ],
+    "native": false,
+    "qualification": {
+      "source_reference": {
+        "status": "supported",
+        "scope": "Package implementation and public contract for planar stations, affine cell centres, interpolation modes and missing values.",
+        "references": [
+          "https://github.com/Chain-Frost/ryan-spatial/blob/9ee9f76346520ba6c2d1597c66434fbd2f786530/src/ryan_spatial/functions/gdal/profiling.py#L180-L246"
+        ]
+      },
+      "numerical_regression": {
+        "status": "supported",
+        "scope": "Synthetic GeoTIFF fixtures for cell-centre values, bounded station spacing, sheared affine interpolation and NoData behaviour under the recorded modes.",
+        "references": [
+          "https://github.com/Chain-Frost/ryan-spatial/blob/9ee9f76346520ba6c2d1597c66434fbd2f786530/tests/functions/gdal/test_profiling.py"
+        ]
+      }
+    }
+  },
+  {
+    "id": "spatial.validate_same_grid",
+    "module": "ryan_spatial.functions.gdal.raster_grid",
+    "function": "validate_same_grid",
+    "title": "Check native raster grid alignment before a mosaic",
+    "keywords": [
+      "native raster grid",
+      "same grid",
+      "raster alignment",
+      "fractional pixel offset"
+    ],
+    "inputs": {
+      "input_files": "Sequence of local GDAL-readable raster paths. The first file defines the reference pixel grid and CRS."
+    },
+    "result": {
+      "alignment": "Returns None on success. Incompatible metadata raises ValueError with a diagnostic. GDAL read failures raise RuntimeError."
+    },
+    "limits": "Requires finite north-up affine transforms with no rotation or shear. Grid origin offsets must be whole pixels to 1e-8 reference pixels and the accumulated pixel-size drift must remain within that tolerance on each axis. CRS tags must be equivalent or absent from every input. Different dimensions and disjoint extents are allowed. This metadata check leaves terrain values, NoData, overlap coverage and vertical datum for separate review.",
+    "example": "from pathlib import Path\nfrom tempfile import TemporaryDirectory\n\nfrom osgeo import gdal\n\nfrom ryan_spatial.functions.gdal.raster_grid import validate_same_grid\n\nwith TemporaryDirectory() as directory:\n    paths = [Path(directory) / f\"tile-{index}.tif\" for index in range(3)]\n    driver = gdal.GetDriverByName(\"GTiff\")\n    for path, west in zip(paths, (100, 104, 101), strict=True):\n        tile = driver.Create(str(path), 2, 2, 1, gdal.GDT_Byte)\n        assert tile is not None\n        assert tile.SetGeoTransform((west, 2, 0, 200, 0, -2)) == 0\n        tile = None\n    assert validate_same_grid(paths[:2]) is None\n    print(\"Whole-pixel tile offset accepted.\")\n    try:\n        validate_same_grid([paths[0], paths[2]])\n    except ValueError as error:\n        assert \"column offset: 0.5 pixels\" in str(error)\n        print(\"Half-pixel tile offset rejected (0.5 pixels).\")\n    else:\n        raise AssertionError(\"Expected a fractional grid offset diagnostic.\")\n",
+    "expected": "The two-pixel offset passes. The half-pixel offset raises ValueError with a 0.5-pixel column offset diagnostic.",
+    "requires": [
+      "Matching native GDAL runtime and osgeo Python bindings with the GeoTIFF driver"
+    ],
+    "native": true,
+    "qualification": {
+      "source_reference": {
+        "status": "supported",
+        "scope": "Package contract for finite north-up affine transforms, equivalent CRS metadata, whole-pixel translations and cumulative drift.",
+        "references": [
+          "https://github.com/Chain-Frost/ryan-spatial/blob/9ee9f76346520ba6c2d1597c66434fbd2f786530/src/ryan_spatial/functions/gdal/raster_grid.py#L13-L49"
+        ]
+      },
+      "numerical_regression": {
+        "status": "supported",
+        "scope": "Small GeoTIFF fixtures exercise aligned tiles, tolerance to floating-point roundoff, fractional offsets, far-edge drift, invalid transforms and incompatible CRS tags.",
+        "references": [
+          "https://github.com/Chain-Frost/ryan-spatial/blob/9ee9f76346520ba6c2d1597c66434fbd2f786530/tests/functions/gdal/test_raster_grid.py"
+        ]
+      }
+    }
   }
 ]

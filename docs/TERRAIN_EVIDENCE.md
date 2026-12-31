@@ -16,3 +16,18 @@ python -m pytest -q tests/test_terrain_priority.py tests/functions/gdal/test_ras
 ```
 
 [Spatial #6](https://github.com/Chain-Frost/ryan-spatial/issues/6) holds authorised mixed-CRS co-located terrain evidence. Independent horizontal checkpoints, project elevation tolerances and vertical datum compatibility remain unknown until those inputs are available. The model initialiser owns final DEM_Z and footprint acceptance.
+
+## Line sampling and polygon statistics
+
+The [line sampler](../src/ryan_spatial/functions/gdal/profiling.py) computes values
+at stations. Its default bilinear method renormalises interpolation weights over
+valid neighbouring cell centres and requires a valid containing cell. The
+[Headwall Velocity RockClass model](https://github.com/Chain-Frost/qgis-resources/blob/ed16518527c51250604bdbcdab2762f650f8aac9/processing-models/tuflow/Headwall_Velocity_RockClass.model3#L305-L389)
+uses a QGIS polygon algorithm to select maximum band-1 velocity within buffered
+headwalls. The [QGIS 3.40 implementation](https://github.com/qgis/QGIS/blob/b56115d8743279f60c8bed2be3b33dc450e53da4/src/analysis/vector/qgszonalstatistics.cpp#L332-L352)
+uses pixel centres first. With at most one valid centre it recomputes using
+[fractional pixel–polygon overlap](https://github.com/qgis/QGIS/blob/b56115d8743279f60c8bed2be3b33dc450e53da4/src/analysis/processing/qgsrasteranalysisutils.cpp#L149-L155).
+The weight affects count, sum and mean on that fallback path, while
+[maximum uses the included pixel values](https://github.com/qgis/QGIS/blob/b56115d8743279f60c8bed2be3b33dc450e53da4/src/analysis/vector/qgszonalstatistics.h)
+directly. Search the Python catalogue for line sampling or grid alignment.
+Open the processing model in QGIS for the buffered-area maximum.
