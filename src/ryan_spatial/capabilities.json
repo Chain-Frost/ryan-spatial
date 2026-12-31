@@ -21,7 +21,17 @@
     "example": "from pathlib import Path\nfrom ryan_spatial.functions.qgis_project import local_source_path\n\nproject = Path.cwd() / \"catchment.qgs\"\npath = local_source_path(project, \"./water.gpkg|layername=streams\", provider=\"ogr\")\nassert path == project.parent / \"water.gpkg\"\nassert local_source_path(project, \"https://example.org/map\", provider=\"wms\") is None\n",
     "expected": "The local path ends in water.gpkg and the web service returns None.",
     "requires": [],
-    "native": false
+    "native": false,
+    "qualification": {
+      "source_reference": {
+        "status": "supported",
+        "scope": "Package rules for project-relative local paths and remote providers. The tests cover file resolution only, without a running QGIS instance.",
+        "references": [
+          "https://github.com/Chain-Frost/ryan-spatial/blob/c4153ec4063e341f90108a896c9ff70a29668e04/src/ryan_spatial/functions/qgis_project.py",
+          "https://github.com/Chain-Frost/ryan-spatial/blob/c4153ec4063e341f90108a896c9ff70a29668e04/tests/functions/test_qgis_project_tools.py"
+        ]
+      }
+    }
   },
   {
     "id": "spatial.sample_raster_along_line",
